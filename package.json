@@ -1,0 +1,13 @@
+{
+  "name": "qms-vpr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply qms-vpr-db --local"
+  },
+  "dependencies": { "hono": "^4.13.0" },
+  "devDependencies": { "wrangler": "^4.171.0" }
+}
