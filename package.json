@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler pages dev",
-    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler pages deploy",
+    "dev": "wrangler dev",
+    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler deploy",
     "db:local": "wrangler d1 migrations apply qms-vpr-db --local"
   },
   "dependencies": {

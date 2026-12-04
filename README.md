@@ -19,12 +19,11 @@ Web application สำหรับ บริษัท แวลู่พลั�
 | Internal Audit / Gap | SOP-VPR-QA-22 | Gap Checklist 51 ข้อ, คะแนน (C+0.5P)/N×100, NC → CAR อัตโนมัติ |
 | Audit trail / E-signature | ISO 22000 7.5.3 | บันทึกทุกการเปลี่ยนแปลง ไม่มีการลบ, ลงนามด้วยรหัสผ่าน |
 
-## Deploy (Cloudflare Pages)
+## Deploy (Cloudflare Workers Builds)
 ฐานข้อมูล D1 `qms-vpr-db` (APAC) สร้างและลง schema ไว้แล้ว — binding อยู่ใน `wrangler.toml`
-โครงสร้าง: `public/` หน้าเว็บ · `functions/api/[[path]].js` API (Pages Functions) · `src/` ตรรกะระบบ · `migrations/` schema
-
-Pages project ที่เชื่อม GitHub repo นี้ จะ deploy เองทุกครั้งที่ push ขึ้น `main`
-ตั้งค่า Build: Framework preset = None · Build command = (เว้นว่าง) · Build output directory = `public`
+โปรเจกต์ใน Cloudflare ที่เชื่อม repo นี้ใช้ Deploy command `npx wrangler deploy` และจะ deploy เองทุกครั้งที่ push ขึ้น `main`
+URL: `https://qms-vpr.<subdomain>.workers.dev`
+(โฟลเดอร์ `functions/` ใช้เฉพาะกรณีย้ายไป Cloudflare Pages)
 
 เปิดเว็บครั้งแรก → สร้างบัญชีผู้ดูแล (Head of Technical) → ระบบโหลดทะเบียนเอกสาร Gap Checklist และข้อมูลตัวอย่าง (DEMO) ให้อัตโนมัติ
 
