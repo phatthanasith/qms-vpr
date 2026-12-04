@@ -31,7 +31,7 @@ npm install
 npx wrangler login
 npm run deploy
 ```
-เปิด URL `https://qms-vpr.<subdomain>.workers.dev` → หน้าแรกให้สร้างบัญชีผู้ดูแล (Head of Technical) → ระบบโหลดทะเบียนเอกสาร Gap Checklist และข้อมูลตัวอย่าง (DEMO) ให้อัตโนมัติ
+เปิด URL `https://qms-vpr-app.<subdomain>.workers.dev` → หน้าแรกให้สร้างบัญชีผู้ดูแล (Head of Technical) → ระบบโหลดทะเบียนเอกสาร Gap Checklist และข้อมูลตัวอย่าง (DEMO) ให้อัตโนมัติ
 
 ## พัฒนาในเครื่อง
 ```
