@@ -2,8 +2,8 @@
 // Business rules follow QMS-VPR Rev.00: SOP-VPR-QA-01, 17, 18, 20, 21, 22, SOP-VPR-QC-01/02.
 import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import SEED_DOCUMENTS from './seed/documents.sql';
-import SEED_DEMO from './seed/demo_master.sql';
+import SEED_DOCUMENTS from './seed/documents.js';
+import SEED_DEMO from './seed/demo_master.js';
 
 const app = new Hono();
 

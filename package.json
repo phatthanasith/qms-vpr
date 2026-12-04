@@ -4,10 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler deploy",
+    "dev": "wrangler pages dev",
+    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler pages deploy",
     "db:local": "wrangler d1 migrations apply qms-vpr-db --local"
   },
-  "dependencies": { "hono": "^4.13.0" },
-  "devDependencies": { "wrangler": "^4.171.0" }
+  "dependencies": {
+    "hono": "^4.13.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
 }
