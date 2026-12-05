@@ -76,18 +76,18 @@ await call('hot', `/master/skus/${skus[0].id}`, { shelf_life_days: 360, reason: 
 const log = (await call('hot', '/audit-log?entity=skus&id=' + skus[0].id)).j;
 t('UAT6 audit trail old/new', log.some((l) => l.reason === 'อัปเดต Spec' && /365/.test(l.old_json)), log);
 // UAT8 DAR workflow
-const dar = await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-QC-01', reason: 'ปรับแผนสุ่ม' });
+const dar = await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'ปรับแผนสุ่ม' });
 t('DAR created', dar.s === 200, dar);
 t('requester cannot review own', [400,403].includes((await call('qc', `/dars/${dar.j.id}/review`, { password: PW })).s));
 t('review', (await call('qch', `/dars/${dar.j.id}/review`, { password: PW })).s === 200);
 t('approve requires impact', (await call('hot', `/dars/${dar.j.id}/approve`, { password: PW })).s === 400);
 t('approve', (await call('hot', `/dars/${dar.j.id}/approve`, { password: PW, impact_food_safety: 'ไม่กระทบ' })).s === 200);
 t('publish', (await call('dcc', `/dars/${dar.j.id}/publish`, {})).s === 200);
-const docs = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-QC-01');
+const docs = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-WH-01');
 t('UAT8 doc effective rev 00 from draft', docs.length === 1 && docs[0].status === 'EFFECTIVE', docs);
-const dar2 = (await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-QC-01', reason: 'rev01' })).j;
+const dar2 = (await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'rev01' })).j;
 await call('qch', `/dars/${dar2.id}/review`, { password: PW }); await call('hot', `/dars/${dar2.id}/approve`, { password: PW, impact_food_safety: 'x' }); await call('dcc', `/dars/${dar2.id}/publish`, {});
-const docs2 = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-QC-01');
+const docs2 = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-WH-01');
 t('rev01 effective, rev00 obsolete', docs2.some((d) => d.rev === '01' && d.status === 'EFFECTIVE') && docs2.some((d) => d.rev === '00' && d.status === 'OBSOLETE'), docs2);
 // UAT9 complaint safety
 const cmp = await call('sales', '/complaints', { customer_id: cus[0].id, sku_id: skus[0].id, lot_no: 'L001', category: 'SAFETY', description: 'พบเศษพลาสติก' });

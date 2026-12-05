@@ -108,7 +108,7 @@ CREATE TABLE doc_acks (
   UNIQUE(document_id, user_id)
 );
 
--- Receiving & sorting (SOP-VPR-QC-01, FO-VPR-QC-01/02)
+-- Receiving & sorting (SOP-VPR-WH-01, FO-VPR-WH-01/02)
 CREATE TABLE containers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no TEXT UNIQUE NOT NULL,            -- RCV-YYYY-####
@@ -174,7 +174,7 @@ CREATE TABLE sortings (
   created_at TEXT NOT NULL DEFAULT (datetime('now')), created_by INTEGER
 );
 
--- Hold / NCR (SOP-VPR-QA-18, FO-VPR-QA-48/49)
+-- Hold / NCR (SOP-VPR-QA-18, FO-VPR-QA-49/50)
 CREATE TABLE ncrs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no TEXT UNIQUE NOT NULL,
@@ -207,7 +207,7 @@ CREATE TABLE dispatches (
   created_at TEXT NOT NULL DEFAULT (datetime('now')), created_by INTEGER
 );
 
--- Warehouse temperature & humidity (FO-VPR-QA-29)
+-- Warehouse temperature & humidity (FO-VPR-QA-30)
 CREATE TABLE env_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   area TEXT NOT NULL, round TEXT NOT NULL,  -- AM / PM
@@ -291,7 +291,7 @@ CREATE TABLE audit_items (
 );
 CREATE INDEX idx_audit_items ON audit_items(audit_id);
 
--- Traceability test / mock recall (FO-VPR-QA-47/52)
+-- Traceability test / mock recall (FO-VPR-QA-48/53)
 CREATE TABLE trace_tests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no TEXT UNIQUE NOT NULL,

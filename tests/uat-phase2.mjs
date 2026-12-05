@@ -18,34 +18,34 @@ for (const [u, role] of [['qc2', 'QC'], ['qch2', 'QCH'], ['hr2', 'HR'], ['pu2', 
 // templates
 const tpl = (await call('qc2', '/form-templates')).j;
 t('14 PRP templates seeded', tpl.length === 14, tpl.length);
-const hyg = (await call('qc2', '/form-templates/FO-VPR-QA-20')).j;
+const hyg = (await call('qc2', '/form-templates/FO-VPR-QA-21')).j;
 t('template items', hyg.items.length === 6, hyg);
 const allP = hyg.items.map((i) => ({ no: i.no, result: 'P' }));
-const r1 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-20', area: 'Q20/1 ห้องคัด', shift: 'A', ref: 'กลุ่มคัด A', results: allP });
+const r1 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-21', area: 'Q20/1 ห้องคัด', shift: 'A', ref: 'กลุ่มคัด A', results: allP });
 t('hygiene record PASS', r1.j.overall === 'PASS', r1);
-const missing = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-20', results: allP.slice(1) });
+const missing = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-21', results: allP.slice(1) });
 t('missing item refused', missing.s === 400, missing);
 const oneF = allP.map((x, i) => (i === 2 ? { ...x, result: 'F', note: 'ใส่แหวน' } : x));
-t('fail needs corrective', (await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-20', results: oneF })).s === 400);
-const r2 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-20', results: oneF, corrective: 'ถอดแหวน อบรมซ้ำ', open_ncr: true });
+t('fail needs corrective', (await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-21', results: oneF })).s === 400);
+const r2 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-21', results: oneF, corrective: 'ถอดแหวน อบรมซ้ำ', open_ncr: true });
 t('fail record + NCR opened', r2.j.overall === 'FAIL' && r2.j.fail_count === 1 && /^NCR-/.test(r2.j.ncr_no), r2);
 // scale tolerance
-const sc1 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-33', ref: 'SC-01', results: [{ no: 1, value: 500 }, { no: 2, value: 500.8 }, { no: 3, result: 'P' }] });
+const sc1 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-34', ref: 'SC-01', results: [{ no: 1, value: 500 }, { no: 2, value: 500.8 }, { no: 3, result: 'P' }] });
 t('scale within ±1 g PASS', sc1.j.overall === 'PASS', sc1);
-const sc2 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-33', ref: 'SC-01', results: [{ no: 1, value: 500 }, { no: 2, value: 501.5 }, { no: 3, result: 'P' }], corrective: 'งดใช้ ส่งสอบเทียบ' });
+const sc2 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QA-34', ref: 'SC-01', results: [{ no: 1, value: 500 }, { no: 2, value: 501.5 }, { no: 3, result: 'P' }], corrective: 'งดใช้ ส่งสอบเทียบ' });
 t('scale 1.5 g off FAIL', sc2.j.overall === 'FAIL', sc2);
 // inventory sampling: Major <= 1
-const tq = (await call('qc2', '/form-templates/FO-VPR-QC-03')).j;
+const tq = (await call('qc2', '/form-templates/FO-VPR-WH-03')).j;
 const inv = tq.items.map((i) => (i.type === 'num' ? { no: i.no, value: i.no === 1 ? 10 : i.no === 3 ? 2 : 0 } : { no: i.no, result: 'P' }));
-const r3 = await call('qc2', '/form-records', { form_code: 'FO-VPR-QC-03', results: inv, corrective: 'Hold Lot' });
+const r3 = await call('qc2', '/form-records', { form_code: 'FO-VPR-WH-03', results: inv, corrective: 'Hold Lot' });
 t('QC-03 Major 2 > 1 FAIL', r3.j.overall === 'FAIL', r3);
 // verify
 t('self verify refused', (await call('qch2', `/form-records/${r1.j.id}/verify`, { password: PW })).s === 200
   && (await call('qch2', `/form-records/${r1.j.id}/verify`, { password: PW })).s === 400);
 t('QC cannot verify', (await call('qc2', `/form-records/${r2.j.id}/verify`, { password: PW })).s === 403);
-const list = (await call('qc2', '/form-records?form_code=FO-VPR-QA-20')).j;
+const list = (await call('qc2', '/form-records?form_code=FO-VPR-QA-21')).j;
 t('records list', list.length >= 2 && list.some((x) => x.verified_by_name), list.length);
-t('due status computed', (await call('qc2', '/form-templates')).j.find((x) => x.code === 'FO-VPR-QA-20').due_state === 'OK');
+t('due status computed', (await call('qc2', '/form-templates')).j.find((x) => x.code === 'FO-VPR-QA-21').due_state === 'OK');
 // attachments
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const a1 = await call('qc2', '/attachments', { entity: 'form_record', entity_id: r2.j.id, name: 'ring.png', mime: 'image/png', data: 'data:image/png;base64,' + png, caption: 'แหวน' });
