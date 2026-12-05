@@ -1,5 +1,5 @@
-// QMS-VPR Phase 2: photo attachments, PRP checklist engine, training, supplier (FO-14/16/17),
-// HACCP / OPRP plan (FO-41..44), TACCP (FO-65) and VACCP (FO-67).
+// QMS-VPR Phase 2: photo attachments, PRP checklist engine, training, supplier (FO-01/17/17),
+// HACCP / OPRP plan (FO-42..45), TACCP (FO-65) and VACCP (FO-67).
 export function registerPhase2(app, h) {
   const { all, one, run, fail, today, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update,
     need, esign, intOr, bool, reqStr, openNcr } = h;
@@ -51,7 +51,7 @@ export function registerPhase2(app, h) {
     return c.json(await update(c, 'attachments', a.id, { status: 'VOID' }, reason));
   });
 
-  // ---------- PRP checklist engine (FO-VPR-QA-20..40, 66, FO-VPR-QC-03/04) ----------
+  // ---------- PRP checklist engine (FO-VPR-QA-21..41, 66, FO-VPR-WH-03, FO-VPR-QC-01) ----------
   async function templatesWithStatus(db) {
     const rows = await all(db, `SELECT t.code, t.name, t.sop, t.category, t.frequency, t.freq_days, t.areas, t.ref_label, t.rev,
       (SELECT MAX(record_date) FROM form_records r WHERE r.form_code = t.code AND r.status = 'ACTIVE') last_date,
@@ -226,7 +226,7 @@ export function registerPhase2(app, h) {
       result: ['FIT', 'FIT_COND', 'UNFIT'].includes(b.result) ? b.result : fail(400, 'กรุณาเลือกผลตรวจ'), note: b.note || null }));
   });
 
-  // ---------- supplier: evaluation FO-14, scorecard FO-16, SCAR FO-17 (SOP-VPR-QA-05) ----------
+  // ---------- supplier: evaluation FO-01, scorecard FO-17, SCAR FO-18 (SOP-VPR-QA-05) ----------
   app.get('/api/supplier-evals', async (c) => c.json(await all(c.env.DB, `SELECT e.*, a.name approved_by_name FROM supplier_evaluations e
     LEFT JOIN users a ON a.id = e.approved_by ORDER BY e.id DESC LIMIT 200`)));
   app.post('/api/supplier-evals', async (c) => {
@@ -353,7 +353,7 @@ export function registerPhase2(app, h) {
       response_due: pass ? undefined : addDays(today(), 7) }, pass ? 'ทวนสอบผ่าน ปิด SCAR' : 'ทวนสอบไม่ผ่าน ส่งกลับผู้ผลิต'));
   });
 
-  // ---------- HACCP / OPRP plan (SOP-VPR-QA-15, FO-41..44) ----------
+  // ---------- HACCP / OPRP plan (SOP-VPR-QA-15, FO-42..45) ----------
   app.get('/api/haccp', async (c) => {
     const db = c.env.DB;
     return c.json({

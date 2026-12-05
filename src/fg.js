@@ -1,4 +1,4 @@
-// FG import receiving, stratified sampling, 100% sorting and release (FO-VPR-QC-01 parts A/B, FO-VPR-QC-02).
+// FG import receiving, stratified sampling, 100% sorting and release (FO-VPR-WH-01 parts A/B, FO-VPR-WH-02).
 // Rules live in public/fg-rules.js and are shared with the browser. Every rule is re-checked here.
 import * as R from '../public/fg-rules.js';
 
@@ -35,9 +35,9 @@ export const FG_MIGRATION = [
   'CREATE INDEX IF NOT EXISTS idx_fg_sort_checks_lot ON fg_sort_checks(lot_id)',
   "ALTER TABLE users ADD COLUMN dept TEXT",
   // existing accounts: department from their position
-  `UPDATE users SET dept = CASE role WHEN 'TOP' THEN 'MGMT' WHEN 'HOT' THEN 'QA' WHEN 'DCC' THEN 'QA' WHEN 'AUDITOR' THEN 'QA'
-    WHEN 'QCH' THEN 'QC' WHEN 'QC' THEN 'QC' WHEN 'RA' THEN 'RA' WHEN 'NPD' THEN 'NPD' WHEN 'WH' THEN 'WH' WHEN 'PU' THEN 'PU'
-    WHEN 'HR' THEN 'HR' WHEN 'SALES' THEN 'SALES' WHEN 'EXT' THEN 'EXT' ELSE NULL END WHERE dept IS NULL`,
+  `UPDATE users SET dept = CASE role WHEN 'TOP' THEN 'ADM' WHEN 'HOT' THEN 'QA' WHEN 'DCC' THEN 'QA' WHEN 'AUDITOR' THEN 'QA'
+    WHEN 'QCH' THEN 'QC' WHEN 'QC' THEN 'QC' WHEN 'RA' THEN 'QA' WHEN 'NPD' THEN 'RD' WHEN 'WH' THEN 'WH' WHEN 'PU' THEN 'PUR'
+    WHEN 'HR' THEN 'HR' WHEN 'SALES' THEN 'MK' WHEN 'EXT' THEN 'EXT' ELSE NULL END WHERE dept IS NULL`,
 ];
 
 export function registerFg(app, h) {
@@ -224,7 +224,7 @@ export function registerFg(app, h) {
     if (!pallet) fail(400, 'เลือกพาเลทที่ดึงมาคัด');
     const codes = (Array.isArray(b.reject_codes) ? b.reject_codes : []).map((x) => ({ code: String(x.code), qty: Number(x.qty) }));
     for (const x of codes) {
-      if (!R.DEFECT[x.code]) fail(400, `รหัสตำหนิ ${x.code} ไม่อยู่ในบัตรรหัส SD-VPR-QC-01`);
+      if (!R.DEFECT[x.code]) fail(400, `รหัสตำหนิ ${x.code} ไม่อยู่ในบัตรรหัส SD-VPR-WH-01`);
       if (!Number.isInteger(x.qty) || x.qty < 1) fail(400, `จำนวนของ ${x.code} ต้องเป็นจำนวนเต็มมากกว่า 0`);
     }
     const pass = Number(b.packs_pass);

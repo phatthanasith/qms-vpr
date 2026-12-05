@@ -1,4 +1,5 @@
-// FG import receiving, sampling and sorting rules (SOP-VPR-QC-01, WI-VPR-QC-01/02, SD-VPR-QC-01 Rev.00).
+// FG import receiving, sampling and sorting rules (SOP-VPR-WH-01, WI-VPR-WH-01/02, SD-VPR-WH-01 Rev.00).
+// Defect names follow the defect card SD-VPR-WH-01 printed with FO-VPR-WH-01/02.
 // Shared by the Worker (server-side enforcement) and the browser (live preview). Pure functions, no I/O.
 // Sampling plan: TIS 465 part 1-2554 / ISO 2859-1. Unopened = General Level I, AQL Major 1.0 / Minor 2.5;
 // opened = Special S-2.
@@ -16,24 +17,24 @@ export const SAMPLING_TABLE = [
   [Infinity, 500, 20, 11, 22, 1, 2],
 ];
 
-// SD-VPR-QC-01 defect card. sev: STAR = *Critical/Major, CRIT = Critical, MAJOR, MINOR
+// SD-VPR-WH-01 defect card. sev: STAR = *Critical/Major, CRIT = Critical, MAJOR, MINOR
 export const DEFECTS = [
-  ['C1', 'STAR', 'เชื้อรา ทุกขนาด'], ['C2', 'STAR', 'สิ่งแปลกปลอม'], ['C3', 'CRIT', 'แมลง/สัตว์/รอยกัดแทะ'],
-  ['C4', 'STAR', 'กลิ่นบูด/เปรี้ยว/หืน/สารเคมี'], ['C5', 'CRIT', 'เมือก/Rope'], ['C6', 'CRIT', 'ซองบวม'],
-  ['C7', 'CRIT', 'ซองดูดความชื้นหรือแผ่นเอทานอลฉีก รั่วปนขนม'], ['C8', 'STAR', 'หมดอายุหรือพิมพ์วันที่ผิด'],
-  ['C9', 'CRIT', 'ไม่มีวันที่/อ่านไม่ได้'], ['C10', 'CRIT', 'ไม่มีฉลากไทย/อย. หรือสารก่อภูมิแพ้ไม่ตรง'],
-  ['C11', 'CRIT', 'ผิดรายการ/ผิดรส/ปะปน'],
-  ['M1', 'MAJOR', 'ซีลรั่ว'], ['M2', 'MAJOR', 'ซองฉีก/มีรู'], ['M3', 'MAJOR', 'ไม่มีซองดูดความชื้น'],
-  ['M4', 'MAJOR', 'วันที่ไม่ตรงลัง/เอกสาร'], ['M5', 'MAJOR', 'อายุคงเหลือต่ำ'], ['M6', 'MAJOR', 'บาร์โค้ดสแกนไม่ได้'],
-  ['M7', 'MAJOR', 'แตกหัก/ยุบ'], ['M8', 'MAJOR', 'น้ำหนัก/จำนวนชิ้นขาด'], ['M9', 'MAJOR', 'ไส้ผิดปกติ'],
+  ['C1', 'STAR', 'เชื้อรา (ทุกขนาด)'], ['C2', 'STAR', 'สิ่งแปลกปลอม / เส้นผม'], ['C3', 'CRIT', 'แมลง ซากสัตว์ ร่องรอยกัดแทะ'],
+  ['C4', 'STAR', 'กลิ่นบูด เปรี้ยว หืน สารเคมี'], ['C5', 'CRIT', 'เมือก / Rope'], ['C6', 'CRIT', 'ซองบวม พองแข็ง'],
+  ['C7', 'CRIT', 'ซองดูดความชื้นฉีก ผงรั่วปนขนม'], ['C8', 'STAR', 'หมดอายุ / วันที่ผิด'],
+  ['C9', 'CRIT', 'ไม่มีวันที่ / อ่านไม่ได้'], ['C10', 'CRIT', 'ฉลากไทย/อย./สารก่อภูมิแพ้ ไม่มี-ไม่ตรง'],
+  ['C11', 'CRIT', 'ผิดรายการ / ปะปน'],
+  ['M1', 'MAJOR', 'ซีลรั่ว ไม่สนิท'], ['M2', 'MAJOR', 'ซองฉีก มีรู'], ['M3', 'MAJOR', 'ไม่มีซองดูดความชื้น/แผ่นเอทานอล'],
+  ['M4', 'MAJOR', 'วันที่ไม่ตรงลัง/เอกสาร'], ['M5', 'MAJOR', 'อายุคงเหลือต่ำกว่าเกณฑ์ (ระดับ Lot)'], ['M6', 'MAJOR', 'บาร์โค้ดสแกนไม่ได้'],
+  ['M7', 'MAJOR', 'แตกหัก ยุบ ผิดรูปชัดเจน'], ['M8', 'MAJOR', 'น้ำหนักขาด / จำนวนชิ้นไม่ตรง'], ['M9', 'MAJOR', 'ไส้ ไม่มี น้อย ทะลัก เปลี่ยนสี'],
   ['M10', 'MAJOR', 'เนื้อสัมผัสผิด ไหม้ ดิบ ซีด'], ['M11', 'MAJOR', 'กลิ่น/รสอับเล็กน้อย'], ['M12', 'MAJOR', 'จุดดำบนซองดูดความชื้น'],
-  ['m1', 'MINOR', 'วันที่จาง/เอียงแต่อ่านได้'], ['m2', 'MINOR', 'ฉลากซีด/เลอะแต่อ่านได้'], ['m3', 'MINOR', 'ซองยับ/รอยกด/ขีดข่วน'],
-  ['m4', 'MINOR', 'ลังบุบ/เปื้อน'], ['m5', 'MINOR', 'ตำหนิรูปลักษณ์เล็กน้อย'], ['m6', 'MINOR', 'ตำหนิเล็กน้อยอื่น'],
+  ['m1', 'MINOR', 'วันที่จาง เอียง (อ่านได้)'], ['m2', 'MINOR', 'ฉลากซีด เลอะ (อ่านได้)'], ['m3', 'MINOR', 'ซองยับ รอยกด ขีดข่วน'],
+  ['m4', 'MINOR', 'ลังบุบ เปื้อน'], ['m5', 'MINOR', 'แตกเล็กน้อย รูปทรง/สีไม่สม่ำเสมอ'], ['m6', 'MINOR', 'เศษขนมร่วงในซอง'],
 ].map(([code, sev, name]) => ({ code, sev, name }));
 export const DEFECT = Object.fromEntries(DEFECTS.map((d) => [d.code, d]));
 export const NO_TASTE_CODES = ['C1', 'C4', 'C5', 'C6'];
 
-// FO-VPR-QC-01 part A container checks. fail: HOLD = Hold whole lot, STRICT = strict (tightened) sorting
+// FO-VPR-WH-01 part A container checks. fail: HOLD = Hold whole lot, STRICT = strict (tightened) sorting
 export const CONTAINER_CHECKS = [
   { key: 'seal', label: 'เลขซีลตรงเอกสาร ไม่มีรอยตัด งัด หรือซีลซ้อน', ref: 'Food Defense', fail: 'HOLD' },
   { key: 'clean', label: 'ภายในตู้แห้ง สะอาด ไม่มีคราบน้ำ ราดำ', ref: 'OPRP-1', fail: 'STRICT' },
@@ -48,7 +49,7 @@ export const CARTONS_PER_PALLET_PRESETS = [40, 60, 90, 104];
 export const GROUP_NAME = { 1: 'กลุ่มแรก', 2: 'กลุ่มกลาง', 3: 'กลุ่มท้าย' };
 export const LAYERS = ['ล่าง', 'กลาง', 'บน'];
 export const SORT_CHECKPOINTS = ['ซองนอก', 'วันที่', 'ฉลาก', 'รา', 'ซองดูดความชื้น', 'สินค้าด้านใน', 'ตำหนิที่แจ้งเพิ่ม'];
-export const WI_NO_RESAVE = 'บันทึกผลพาเลทนี้แล้ว ห้ามบันทึกซ้ำหรือแก้ไขเพื่อเปลี่ยนผล (WI-VPR-QC-01 ข้อ 5.7.3)';
+export const WI_NO_RESAVE = 'บันทึกผลพาเลทนี้แล้ว ห้ามบันทึกซ้ำหรือแก้ไขเพื่อเปลี่ยนผล (WI-VPR-WH-01 ข้อ 5.7.3)';
 
 // Role mapping onto the QMS-VPR role system: qc = QC, qc_lead = QCH, head_tech = HOT
 export const FG_ROLE = { QC: 'qc', QCH: 'qc_lead', HOT: 'head_tech' };
@@ -135,7 +136,7 @@ export function validateFindings(pallet, findings) {
   const list = parseFindings(findings).map((x) => ({ code: String(x.code), qty: Number(x.qty), mode: x.mode }));
   const sum = { unopened: 0, opened: 0 };
   for (const f of list) {
-    if (!DEFECT[f.code]) throw new Error(`รหัสตำหนิ ${f.code} ไม่อยู่ในบัตรรหัส SD-VPR-QC-01`);
+    if (!DEFECT[f.code]) throw new Error(`รหัสตำหนิ ${f.code} ไม่อยู่ในบัตรรหัส SD-VPR-WH-01`);
     if (!['unopened', 'opened'].includes(f.mode)) throw new Error('ระบุโหมด ไม่เปิดซอง/เปิดซอง');
     if (!Number.isInteger(f.qty) || f.qty < 1) throw new Error(`จำนวนซองของ ${f.code} ต้องเป็นจำนวนเต็มมากกว่า 0`);
     sum[f.mode] += f.qty;
@@ -315,6 +316,6 @@ export function palletSaveError(lot, pallet) {
 
 /** The post-sort sampler must not be anyone who sorted this lot. */
 export function postSortCheckError(userId, sortRows) {
-  if (sortRows.some((r) => r.sorted_by === userId)) return { status: 403, message: 'ผู้สุ่มตรวจหลังคัดต้องไม่ใช่ผู้คัดใน Lot นี้ (SOP-VPR-QC-01)' };
+  if (sortRows.some((r) => r.sorted_by === userId)) return { status: 403, message: 'ผู้สุ่มตรวจหลังคัดต้องไม่ใช่ผู้คัดใน Lot นี้ (SOP-VPR-WH-01)' };
   return null;
 }

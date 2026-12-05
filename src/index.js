@@ -1,5 +1,5 @@
 // QMS-VPR — Food Safety & Quality Management System (Cloudflare Workers + D1)
-// Business rules follow QMS-VPR Rev.00: SOP-VPR-QA-01, 17, 18, 20, 21, 22, SOP-VPR-QC-01/02.
+// Business rules follow QMS-VPR Rev.00: SOP-VPR-QA-01, 17, 18, 20, 21, 22, SOP-VPR-WH-01, SOP-VPR-QC-01.
 import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import SEED_DOCUMENTS from './seed/documents.js';
@@ -8,6 +8,7 @@ import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
 import { registerFg, FG_MIGRATION } from './fg.js';
+import { migrateV4, applyMasterList } from './docmap.js';
 
 const app = new Hono();
 
@@ -18,10 +19,12 @@ export const ROLES = {
   SALES: 'ฝ่ายขาย', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
   EXT: 'ผู้ตรวจภายนอก (อ่านอย่างเดียว)',
 };
-const ROLE_DEPT = { TOP: 'MGMT', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', QC: 'QC', RA: 'RA', NPD: 'NPD', WH: 'WH', PU: 'PU', HR: 'HR', SALES: 'SALES', EXT: 'EXT', STAFF: 'WH' };
+const ROLE_DEPT = { TOP: 'ADM', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', QC: 'QC', RA: 'QA', NPD: 'RD', WH: 'WH', PU: 'PUR', HR: 'HR', SALES: 'MK', EXT: 'EXT', STAFF: 'WH' };
+// departments per the Document Master List (sheet Department) + external accounts
 export const DEPTS = {
-  MGMT: 'บริหาร', QA: 'ประกันคุณภาพ (QA)', QC: 'ควบคุมคุณภาพ (QC)', RA: 'RA / ทะเบียน', NPD: 'พัฒนาผลิตภัณฑ์ (NPD)',
-  WH: 'คลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'บุคคล (HR)', SALES: 'ขาย', EXT: 'ภายนอก',
+  HR: 'ฝ่ายทรัพยากรบุคคล (HR)', ADM: 'ฝ่ายธุรการ (ADM)', ACC: 'ฝ่ายบัญชี (ACC)', PUR: 'ฝ่ายจัดซื้อ (PUR)', MK: 'ฝ่ายการตลาด (MK)',
+  WH: 'ฝ่ายคลังสินค้า (WH)', PD: 'ฝ่ายวางแผน (PD)', QC: 'ฝ่ายควบคุมคุณภาพ (QC)', QA: 'ฝ่ายประกันคุณภาพ (QA)', RD: 'ฝ่ายวิจัยและพัฒนาผลิตภัณฑ์ (RD)',
+  EXT: 'บุคคลภายนอก',
 };
 const CAN = {
   admin: ['TOP', 'HOT'],
@@ -157,21 +160,24 @@ const MIGRATIONS = [
       try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
     }
   } },
+  // v4 = document codes per the revised Document Master List (receiving/sorting -> WH, QA forms renumbered)
+  { v: 4, apply: migrateV4 },
 ];
 let schemaReady = false;
 async function migrate(db) {
   await db.prepare('CREATE TABLE IF NOT EXISTS app_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)').run();
   const done = new Set((await db.prepare('SELECT version FROM app_migrations').all()).results.map((r) => r.version));
+  const ctx = { fresh: false }; // fresh = brand-new database, so seeds already carry current codes
   if (!done.has(1)) {
     // databases created before migration tracking already hold the v1 schema
     const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").first();
-    if (!t) await MIGRATIONS[0].apply(db);
+    if (!t) { await MIGRATIONS[0].apply(db); ctx.fresh = true; }
     await db.prepare("INSERT OR IGNORE INTO app_migrations VALUES (1, datetime('now'))").run();
     done.add(1);
   }
   for (const m of MIGRATIONS) {
     if (done.has(m.v)) continue;
-    await m.apply(db);
+    await m.apply(db, ctx);
     await db.prepare("INSERT OR IGNORE INTO app_migrations VALUES (?, datetime('now'))").bind(m.v).run();
   }
 }
@@ -195,7 +201,7 @@ app.post('/api/setup', async (c) => {
     reqStr(b.username, 'ชื่อผู้ใช้').toLowerCase(), reqStr(b.name, 'ชื่อ-สกุล'), 'HOT', hash, salt);
   // first run: load document register (QM, SOP, WI, SD, 71 forms), gap checklist and demo master data
   const docs = await one(c.env.DB, 'SELECT COUNT(*) n FROM documents');
-  if (docs.n === 0) await runSql(c.env.DB, SEED_DOCUMENTS);
+  if (docs.n === 0) { await runSql(c.env.DB, SEED_DOCUMENTS); await applyMasterList(c.env.DB); }
   const skus = await one(c.env.DB, 'SELECT COUNT(*) n FROM skus');
   if (skus.n === 0 && b.demo !== false) await runSql(c.env.DB, SEED_DEMO);
   return c.json({ ok: true });
@@ -344,7 +350,7 @@ app.post('/api/dars', async (c) => {
   const b = await c.req.json();
   if (!['NEW', 'REVISE', 'CANCEL'].includes(b.req_type)) fail(400, 'ประเภทคำขอไม่ถูกต้อง');
   const code = reqStr(b.doc_code, 'รหัสเอกสาร').toUpperCase();
-  if (!/^(QM|SOP|WI|SD|FO)-VPR-[A-Z]{2}-\d{2}$/.test(code)) fail(400, 'รหัสเอกสารต้องเป็นรูปแบบ ประเภท-VPR-หน่วยงาน-ลำดับ เช่น SOP-VPR-QA-01');
+  if (!/^(QM|SOP|WI|SD|FO)-VPR-(HR|ADM|ACC|PUR|MK|WH|PD|QC|QA|RD)-\d{2}$/.test(code)) fail(400, 'รหัสเอกสารต้องเป็นรูปแบบ ประเภท-VPR-หน่วยงาน-ลำดับ เช่น SOP-VPR-QA-01');
   const existing = await one(c.env.DB, "SELECT * FROM documents WHERE code = ? AND status != 'OBSOLETE' ORDER BY rev DESC", code);
   if (b.req_type === 'NEW' && existing) fail(400, 'มีเอกสารรหัสนี้แล้ว ให้ใช้คำขอแก้ไข');
   if (b.req_type !== 'NEW' && !existing) fail(400, 'ไม่พบเอกสารรหัสนี้ในทะเบียน');
@@ -403,7 +409,7 @@ app.post('/api/dars/:id/publish', async (c) => {
   return c.json(await update(c, 'dars', id, { status: 'EFFECTIVE' }, 'ประกาศใช้'));
 });
 
-// ---------- receiving (SOP-VPR-QC-01 / FO-VPR-QC-01) ----------
+// ---------- receiving (SOP-VPR-WH-01 / FO-VPR-WH-01) ----------
 async function openNcr(c, { pallet_id, lot_id, source, description, severity }) {
   const days = intOr(await setting(c.env.DB, 'ncr_decision_working_days', '3'), 3);
   const no = await nextNo(c.env.DB, 'NCR');
@@ -509,7 +515,7 @@ app.post('/api/inspections/:id/verify', async (c) => {
   return c.json(await update(c, 'pallet_inspections', id, { verified_by: c.get('user').id, verified_at: nowIso() }, 'ทวนสอบบันทึก'));
 });
 
-// ---------- sorting (WI-VPR-QC-02 / FO-VPR-QC-02) ----------
+// ---------- sorting (WI-VPR-WH-02 / FO-VPR-WH-02) ----------
 app.get('/api/sortings', async (c) => c.json(await all(c.env.DB, `SELECT t.*, p.pallet_no, p.status pallet_status, l.lot_no, s.code sku_code, s.name sku_name,
   cu.name created_name, ru.name released_name
   FROM sortings t JOIN pallets p ON p.id = t.pallet_id JOIN lots l ON l.id = p.lot_id JOIN skus s ON s.id = l.sku_id
@@ -609,7 +615,7 @@ app.post('/api/lots/:id/hold-all', async (c) => {
   return c.json({ held: out.length, ncrs: out.map((n) => n.no) });
 });
 
-// ---------- dispatch (SOP-VPR-QA-10, SOP-VPR-QC-02) ----------
+// ---------- dispatch (SOP-VPR-QA-10, SOP-VPR-QC-01) ----------
 app.get('/api/dispatches', async (c) => c.json(await all(c.env.DB, `SELECT d.*, p.pallet_no, l.lot_no, l.exp_date, s.code sku_code, s.name sku_name, cu.name customer_name
   FROM dispatches d JOIN pallets p ON p.id = d.pallet_id JOIN lots l ON l.id = d.lot_id JOIN skus s ON s.id = l.sku_id JOIN customers cu ON cu.id = d.customer_id
   ORDER BY d.id DESC LIMIT 300`)));
@@ -627,7 +633,7 @@ app.post('/api/dispatches', async (c) => {
   const qty = intOr(b.qty); if (qty <= 0 || qty > p.qty_available) fail(400, `จำนวนต้องอยู่ระหว่าง 1–${p.qty_available}`);
   const rem = remainingPct(p.exp_date, p.shelf_life_days);
   if (rem < cu.min_remaining_pct) fail(400, `ห้ามจ่าย: อายุคงเหลือ ${rem}% ต่ำกว่าข้อกำหนดของ ${cu.name} (${cu.min_remaining_pct}%)`);
-  if (!bool(b.truck_check_ok)) fail(400, 'ห้ามจ่าย: รถขนส่งไม่ผ่านการตรวจ (FO-VPR-QA-31)');
+  if (!bool(b.truck_check_ok)) fail(400, 'ห้ามจ่าย: รถขนส่งไม่ผ่านการตรวจ (FO-VPR-QA-32)');
   const earlier = await one(c.env.DB, `SELECT p2.pallet_no, l2.exp_date FROM pallets p2 JOIN lots l2 ON l2.id = p2.lot_id
     WHERE l2.sku_id = ? AND p2.status = 'RELEASED' AND p2.qty_available > 0 AND l2.exp_date < ? ORDER BY l2.exp_date LIMIT 1`, p.sku_id, p.exp_date);
   if (earlier && !b.fefo_override_reason) fail(409, `FEFO: มีพาเลท ${earlier.pallet_no} หมดอายุก่อน (${earlier.exp_date}) — จ่ายพาเลทนั้นก่อน หรือระบุเหตุผล`);
@@ -697,7 +703,7 @@ app.post('/api/trace-tests', async (c) => {
   }));
 });
 
-// ---------- environment (FO-VPR-QA-29) ----------
+// ---------- environment (FO-VPR-QA-30) ----------
 app.get('/api/env', async (c) => c.json(await all(c.env.DB, `SELECT e.*, u.name recorder, v.name verifier FROM env_logs e
   LEFT JOIN users u ON u.id = e.created_by LEFT JOIN users v ON v.id = e.verified_by
   WHERE e.created_at >= datetime('now', ?) ORDER BY e.id DESC`, `-${intOr(c.req.query('days'), 31)} days`)));
@@ -896,7 +902,7 @@ app.get('/api/dashboard', async (c) => {
     AND NOT EXISTS (SELECT 1 FROM doc_acks a WHERE a.document_id = d.id AND a.user_id = ?) LIMIT 20`, u.id);
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
   const kpis = [
-    { name: 'พาเลทที่สุ่มตรวจรับ (เดือนนี้)', value: pct(pal.inspected || 0, pal.total), unit: '%', target: 100, op: '>=', ref: 'SOP-VPR-QC-01 / 7-Eleven' },
+    { name: 'พาเลทที่สุ่มตรวจรับ (เดือนนี้)', value: pct(pal.inspected || 0, pal.total), unit: '%', target: 100, op: '>=', ref: 'SOP-VPR-WH-01 / 7-Eleven' },
     { name: 'NCR ตัดสินภายใน 3 วันทำการ (90 วัน)', value: pct(ncrT.on_time || 0, (ncrT.total || 0) - (ncrT.open || 0) + (ncrT.overdue || 0)), unit: '%', target: 100, op: '>=', ref: 'SOP-VPR-QA-18' },
     { name: 'สินค้า Hold ถูกจ่ายโดยไม่อนุมัติ', value: 0, unit: 'ครั้ง', target: 0, op: '<=', ref: 'SOP-VPR-QA-18 (ระบบบล็อก)' },
     { name: 'อุณหภูมิ/ความชื้นคลังในเกณฑ์ (เดือนนี้)', value: pct(envT.ok || 0, envT.total), unit: '%', target: 95, op: '>=', ref: 'SOP-VPR-QA-10' },

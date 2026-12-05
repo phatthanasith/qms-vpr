@@ -64,20 +64,67 @@ async function act(fn, okMsg) {
 }
 
 // ---------- controlled-document print ----------
-function printDoc({ formCode, formName, header = {}, html }) {
+// A4 controlled-form print: VPR header (logo | form name / sub-title | no. · revision · reference) repeated on every page.
+// opts: formCode, formName, subtitle, ref, header {label: value}, html, signers [{role, name, at}], landscape
+let DOC_REG = null;
+function printDoc(opts) {
   const w = window.open('', '_blank');
-  const hdr = Object.entries(header).map(([k, v]) => `<td><b>${esc(k)}</b><br>${esc(v)}</td>`).join('');
-  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${esc(formCode)}</title>
-  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
-  <style>body{font-family:Sarabun,sans-serif;font-size:12px;margin:18px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:4px 6px;text-align:left;vertical-align:top}
-  th{background:#eee}.h td{border:1px solid #444}.badge{font-weight:700}.sig td{height:46px}</style></head><body>
-  <table class="h"><tr><td colspan="2" style="font-size:15px"><b>บริษัท แวลู่พลัส รีเทล จำกัด (ValuePlus Retail)</b><br>${esc(formName)}</td>
-  <td><b>รหัสแบบฟอร์ม</b><br>${esc(formCode)} Rev.00</td><td><b>วันที่พิมพ์</b><br>${fmtDT(new Date().toISOString())}</td></tr><tr>${hdr}</tr></table><br>
-  ${html}<br><table class="sig"><tr><th>ผู้บันทึก / Operator</th><th>ทวนสอบโดย / Verified by</th><th>วันที่ทวนสอบ</th><th>หมายเหตุ</th><th>ลายมือชื่อหัวหน้างาน</th></tr>
-  <tr><td></td><td></td><td></td><td></td><td></td></tr></table>
-  <p style="font-size:11px">ระยะเวลาจัดเก็บ: ตามทะเบียนแบบฟอร์ม (อายุสินค้า + 1 ปี และไม่น้อยกว่า 2 ปี) · ที่จัดเก็บ: ระบบ QMS-VPR (ฐานข้อมูล Cloudflare D1) · เอกสารพิมพ์จากระบบ ฉบับควบคุมอยู่ในระบบ</p>
-  <script>setTimeout(()=>print(),600)<\/script></body></html>`);
-  w.document.close();
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต pop-up', true); return; }
+  w.document.write('<p style="font-family:sans-serif">กำลังเตรียมเอกสาร…</p>');
+  (DOC_REG ? Promise.resolve(DOC_REG) : api('/documents').then((r) => (DOC_REG = r)).catch(() => []))
+    .then((reg) => { w.document.open(); w.document.write(a4Html(opts, reg)); w.document.close(); });
+}
+function a4Html({ formCode, formName, subtitle = '', ref, header = {}, html = '', signers, landscape }, reg = []) {
+  const first = String(formCode).split(/[/ ]/)[0];
+  const doc = reg.filter((d) => d.code === first && d.status !== 'OBSOLETE').sort((a, b) => (a.rev < b.rev ? 1 : -1))[0];
+  const rev = doc?.rev || '00';
+  const refCode = ref || doc?.parent_code || '';
+  const info = Object.entries(header);
+  const infoRows = [];
+  for (let k = 0; k < info.length; k += 3) infoRows.push(info.slice(k, k + 3));
+  const sig = signers || [{ role: 'ผู้บันทึก' }, { role: 'ผู้ทวนสอบ' }, { role: 'หัวหน้างาน' }];
+  const blank = '......................................';
+  return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${esc(formCode)} ${esc(formName)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Thai:wght@400;600;700&family=Noto+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 10mm 9mm 12mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: 'Noto Serif Thai', 'Sarabun', serif; font-size: 10.5px; color: #000; margin: 0; }
+  @media screen { body { background: #e5e5e5; } .sheet { width: ${landscape ? '297mm' : '210mm'}; margin: 10px auto; background: #fff; padding: 10mm 9mm; box-shadow: 0 0 6px rgba(0,0,0,.25); } }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 0.6pt solid #000; padding: 3px 5px; vertical-align: middle; text-align: left; }
+  th { background: #f2f2f2; font-weight: 700; text-align: center; font-size: 10px; }
+  .page > thead > tr > td { border: 0; padding: 0 0 6px; }
+  .page > tbody > tr > td { border: 0; padding: 0; }
+  .hd td { height: 22px; }
+  .hd .logo { width: 25%; text-align: center; padding: 2px; } .hd .logo img { max-width: 100%; max-height: 54px; }
+  .hd .t1 { text-align: center; font-weight: 700; font-size: 13.5px; }
+  .hd .t2 { text-align: center; font-weight: 700; font-size: 10.5px; background: #f2f2f2; }
+  .hd .meta { width: 22%; font-size: 9.5px; white-space: nowrap; }
+  .sec { background: #dbe5f1; font-weight: 700; margin-top: 8px; }
+  .info td.l { background: #f7f7f7; font-weight: 700; width: 13%; white-space: nowrap; }
+  .sig { margin-top: 10px; } .sig th { background: #f2f2f2; } .sig td { text-align: center; height: 24px; border-top: 0; border-bottom: 0; }
+  .sig tr:last-child td { border-bottom: 0.6pt solid #000; }
+  .muted { color: #444; } .small { font-size: 9px; } .c { text-align: center; } .r { text-align: right; }
+  .badge { font-weight: 700; } .mono { font-family: 'Noto Sans Thai', monospace; }
+  .foot { margin-top: 6px; font-size: 8.5px; color: #333; display: flex; justify-content: space-between; gap: 10px; }
+  tr { page-break-inside: avoid; }
+  h3 { font-size: 11px; margin: 8px 0 3px; }
+  </style></head><body><div class="sheet"><table class="page"><thead><tr><td>
+  <table class="hd"><tr><td class="logo" rowspan="3"><img src="${location.origin}/vpr-logo.png" alt="ValuePlus Retail"></td>
+    <td class="t1" rowspan="2">${esc(formName)}</td><td class="meta">เลขที่: ${esc(formCode)}</td></tr>
+    <tr><td class="meta">แก้ไขครั้งที่: ${esc(rev)}</td></tr>
+    <tr><td class="t2">${esc(subtitle || '')}</td><td class="meta">อ้างอิง: ${esc(refCode || '-')}</td></tr></table>
+  </td></tr></thead><tbody><tr><td>
+  ${infoRows.length ? `<table class="info">${infoRows.map((row) => `<tr>${row.map(([k, v]) => `<td class="l">${esc(k)}</td><td>${esc(v ?? '')}</td>`).join('')}${'<td class="l"></td><td></td>'.repeat(3 - row.length)}</tr>`).join('')}</table><br>` : ''}
+  ${html}
+  <table class="sig"><tr>${sig.map((x) => `<th>${esc(x.role)}</th>`).join('')}</tr>
+    <tr>${sig.map((x) => `<td>ลงชื่อ ${x.name ? `<b>${esc(x.name)}</b>` : blank}</td>`).join('')}</tr>
+    <tr>${sig.map((x) => `<td>วันที่ ${x.at ? esc(fmtDT(x.at)) : '......./......./.......  เวลา .........'}</td>`).join('')}</tr></table>
+  <div class="foot"><span>อายุการจัดเก็บ: ${esc(doc?.retention && doc.retention !== '-' ? doc.retention : 'ตามทะเบียนเอกสาร (FO-VPR-QA-04)')} · ที่จัดเก็บ: ระบบ QMS-VPR</span>
+    <span>พิมพ์จากระบบ ${esc(fmtDT(new Date().toISOString()))} · ฉบับควบคุมอยู่ในระบบ</span></div>
+  </td></tr></tbody></table></div>
+  <script>document.fonts.ready.then(() => setTimeout(() => print(), 300))<\/script></body></html>`;
 }
 function tableHtml(cols, rows) {
   return `<table><thead><tr>${cols.map((c) => `<th>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${
@@ -117,7 +164,7 @@ PAGES['#/'] = async () => {
   if (c.ncrOverdue) alerts.push(`<div class="alert red">NCR เกินกำหนดตัดสิน 3 วันทำการ ${c.ncrOverdue} รายการ</div>`);
   if (c.capaOverdue) alerts.push(`<div class="alert amber">CAR เกินกำหนด ${c.capaOverdue} ใบ — <a href="#/capa">ไปที่ CAPA</a></div>`);
   const rounds = new Set(d.envToday.map((e) => e.round));
-  if (!rounds.has('AM') || (new Date().getHours() >= 14 && !rounds.has('PM'))) alerts.push(`<div class="alert amber">ยังบันทึกอุณหภูมิ/ความชื้นวันนี้ไม่ครบรอบ (FO-VPR-QA-29) — <a href="#/env">บันทึก</a></div>`);
+  if (!rounds.has('AM') || (new Date().getHours() >= 14 && !rounds.has('PM'))) alerts.push(`<div class="alert amber">ยังบันทึกอุณหภูมิ/ความชื้นวันนี้ไม่ครบรอบ (FO-VPR-QA-30) — <a href="#/env">บันทึก</a></div>`);
   d.supCert.forEach((s) => alerts.push(`<div class="alert amber">ใบรับรองผู้ผลิต ${esc(s.code)} ${esc(s.name)} หมดอายุ ${fmtDate(s.cert_expiry)}</div>`));
   if (d.unacked.length) alerts.push(`<div class="alert amber">มีเอกสาร ${d.unacked.length} ฉบับที่คุณยังไม่ได้กด "อ่านและเข้าใจแล้ว" — <a href="#/docs">ไปที่เอกสาร</a></div>`);
   return `<h1>Dashboard & KPI</h1><div class="sub">วัตถุประสงค์ความปลอดภัยอาหารและตัวชี้วัดตาม SOP (คำนวณจากข้อมูลจริงในระบบ)</div>
@@ -142,7 +189,7 @@ PAGES['#/docs'] = async () => {
     .map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${t.replace('ทั้งหมด', 'ทั้งหมด')}</button>`).join('');
   let body;
   if (tab === 'DAR') {
-    body = `${can('dar_request') ? `<div class="card"><h2 style="margin-top:0">ขอจัดทำ/แก้ไข/ยกเลิกเอกสาร (FO-VPR-QA-01)</h2><form class="f" id="darf">
+    body = `${can('dar_request') ? `<div class="card"><h2 style="margin-top:0">ขอจัดทำ/แก้ไข/ยกเลิกเอกสาร (FO-VPR-QA-03)</h2><form class="f" id="darf">
       <label>ประเภทคำขอ<select name="req_type"><option value="REVISE">แก้ไข</option><option value="NEW">จัดทำใหม่</option><option value="CANCEL">ยกเลิก</option></select></label>
       <label>รหัสเอกสาร<input name="doc_code" placeholder="SOP-VPR-QA-01" required list="codes"></label>
       <label>ชื่อเอกสาร (กรณีใหม่/เปลี่ยนชื่อ)<input name="doc_title"></label>
@@ -170,7 +217,7 @@ PAGES['#/docs'].bind = (root) => {
   $$('[data-tab]', root).forEach((b) => (b.onclick = () => { sessionStorage.docTab = b.dataset.tab; route(); }));
   $('#prt', root).onclick = async () => {
     const docs = await api('/documents');
-    printDoc({ formCode: 'FO-VPR-QA-02', formName: 'Document Master List', header: { 'จำนวนเอกสาร': docs.length },
+    printDoc({ formCode: 'FO-VPR-QA-04', formName: 'Document Master List', header: { 'จำนวนเอกสาร': docs.length },
       html: tableHtml([['รหัส', (r) => esc(r.code)], ['ชื่อ', (r) => esc(r.title)], ['Rev', (r) => esc(r.rev)], ['สถานะ', (r) => esc(r.status)], ['มีผล', (r) => fmtDate(r.effective_date)], ['ทบทวน', (r) => fmtDate(r.review_due)]], docs) });
   };
   const f = $('#darf', root);
@@ -195,7 +242,7 @@ PAGES['#/receiving'] = async () => {
   if (sel) {
     const pallets = await api(`/pallets?container_id=${sel.id}`);
     detail = `<div class="card"><div class="row space"><h2 style="margin:0">ตู้ ${esc(sel.container_no)} · ${esc(sel.no)} ${badge(sel.result)}</h2>
-      <div class="row noprint">${ph('container', sel.id)} <button class="sec" id="prtc">พิมพ์ FO-VPR-QC-01</button><button class="sec" id="closec">ปิด</button></div></div>
+      <div class="row noprint">${ph('container', sel.id)} <button class="sec" id="prtc">พิมพ์ FO-VPR-WH-01</button><button class="sec" id="closec">ปิด</button></div></div>
       <p class="muted">ซีล ${esc(sel.seal_no)} · ผู้ผลิต ${esc(sel.supplier_name)} · PO ${esc(sel.po_no || '-')} · ตรวจพาเลทแล้ว ${sel.inspected_count}/${sel.pallet_count}</p>
       ${can('receive') ? `<h2>เพิ่มพาเลท (ออกเลขพาเลทอัตโนมัติ)</h2><form class="f" id="palf"><input type="hidden" name="container_id" value="${sel.id}">
         <label>สินค้า (SKU)<select name="sku_id" required><option value="">— เลือก —</option>${opt(MASTER.skus.filter((s) => s.supplier_id === sel.supplier_id || true), 'id', (s) => `${s.code} ${s.name}`)}</select></label>
@@ -208,7 +255,7 @@ PAGES['#/receiving'] = async () => {
         ['', (r) => (r.status === 'QUARANTINE' && !r.insp_result && can('receive') ? `<button class="sm" data-insp="${r.id}">สุ่มตรวจ</button>` : '') + ` <button class="sm sec" data-label="${r.id}">ป้าย</button> ${ph('pallet_inspection', r.id)}`]], pallets)}</div>`;
     PAGES['#/receiving'].pallets = pallets; PAGES['#/receiving'].sel = sel;
   }
-  return `<h1>ตรวจรับตู้และพาเลท</h1><div class="sub">SOP-VPR-QC-01 · WI-VPR-QC-01 · FO-VPR-QC-01 (ส่วน ก ใบตรวจตู้ / ส่วน ข ใบสุ่มรายพาเลท) · ไม่ผ่าน OPRP หรือพบ Critical → Hold + NCR อัตโนมัติ</div>
+  return `<h1>ตรวจรับตู้และพาเลท</h1><div class="sub">SOP-VPR-WH-01 · WI-VPR-WH-01 · FO-VPR-WH-01 (ส่วน ก ใบตรวจตู้ / ส่วน ข ใบสุ่มรายพาเลท) · ไม่ผ่าน OPRP หรือพบ Critical → Hold + NCR อัตโนมัติ</div>
     ${detail}
     ${can('receive') ? `<div class="card"><h2 style="margin-top:0">ส่วน ก: ตรวจตู้และเอกสาร</h2><form class="f" id="contf">
       <label>เลขตู้<input name="container_no" required></label><label>เลขซีล<input name="seal_no" required></label>
@@ -231,7 +278,7 @@ PAGES['#/receiving'].bind = (root) => {
   $$('[data-insp]', root).forEach((b) => (b.onclick = () => inspectModal(PAGES['#/receiving'].pallets.find((p) => String(p.id) === b.dataset.insp))));
   $$('[data-label]', root).forEach((b) => (b.onclick = () => {
     const p = PAGES['#/receiving'].pallets.find((x) => String(x.id) === b.dataset.label);
-    printDoc({ formCode: 'FO-VPR-QA-48', formName: 'ใบควบคุมพาเลท / ป้ายสถานะสินค้า', header: { 'พาเลท': p.pallet_no, 'สถานะ': p.status },
+    printDoc({ formCode: 'FO-VPR-QA-49', formName: 'ใบควบคุมพาเลท / ป้ายสถานะสินค้า', header: { 'พาเลท': p.pallet_no, 'สถานะ': p.status },
       html: `<div style="font-size:28px;font-weight:700;text-align:center;padding:20px;border:4px solid ${p.status === 'HOLD' ? '#b42318' : '#1f6f4a'}">${esc(p.pallet_no)}<br>
       <span style="font-size:20px">${esc(p.sku_code)} · Lot ${esc(p.lot_no)} · EXP ${fmtDate(p.exp_date)} · ${p.qty_received} ซอง</span><br>
       <span style="font-size:34px;color:${p.status === 'HOLD' ? '#b42318' : '#1f6f4a'}">${esc(p.status)}</span><br><span style="font-size:14px">ตู้ ${esc(p.container_no)}</span></div>` });
@@ -244,7 +291,7 @@ function inspectModal(p) {
     <form class="f" id="inspf"><label>จำนวนตัวอย่าง (ซอง)<input type="number" name="sample_size" value="10" min="1"></label><div></div>
     <label>OPRP-1 ฉลากภาษาไทยตรงกับฉลากที่อนุมัติ${pf('oprp1_label_ok')}</label><label>OPRP-1 ข้อความสารก่อภูมิแพ้ตรง Allergen Matrix${pf('oprp1_allergen_ok')}</label>
     <label>Critical (ซอง)<input type="number" name="critical" value="0" min="0"></label><label>Major (ซอง)<input type="number" name="major" value="0" min="0"></label><label>Minor (ซอง)<input type="number" name="minor" value="0" min="0"></label>
-    <label class="wide">ข้อบกพร่องที่พบ (ตาม SD-VPR-QC-01)<textarea name="defects"></textarea></label>
+    <label class="wide">ข้อบกพร่องที่พบ (ตาม SD-VPR-WH-01)<textarea name="defects"></textarea></label>
     <label class="wide">การแก้ไข (บังคับเมื่อไม่ผ่าน)<textarea name="corrective"></textarea></label>
     <p class="wide muted">OPRP-2 อายุคงเหลือคำนวณอัตโนมัติจากวันหมดอายุเทียบเกณฑ์ขั้นต่ำในค่าตั้ง</p>
     <div class="row wide"><button>บันทึกผล</button><button type="button" class="sec" id="cx">ยกเลิก</button></div></form>`);
@@ -260,7 +307,7 @@ function inspectModal(p) {
 }
 async function printReceiving(sel) {
   const pallets = await api(`/pallets?container_id=${sel.id}`);
-  printDoc({ formCode: 'FO-VPR-QC-01', formName: 'แบบฟอร์มการตรวจรับสินค้าสำเร็จรูปนำเข้า', header: { 'เลขที่': sel.no, 'ตู้': sel.container_no, 'ซีล': sel.seal_no, 'ผู้ผลิต': sel.supplier_name, 'วันที่': fmtDT(sel.created_at) },
+  printDoc({ formCode: 'FO-VPR-WH-01', formName: 'แบบฟอร์มการตรวจรับสินค้าสำเร็จรูปนำเข้า', header: { 'เลขที่': sel.no, 'ตู้': sel.container_no, 'ซีล': sel.seal_no, 'ผู้ผลิต': sel.supplier_name, 'วันที่': fmtDT(sel.created_at) },
     html: `<b>ส่วน ก ใบตรวจตู้</b>${tableHtml([['No.', () => 1], ['Check item', () => 'ซีล / สภาพตู้ / เอกสาร'], ['Standard', () => 'ซีลสมบูรณ์ ตู้สะอาดแห้ง เอกสารครบ ผู้ผลิตใน ASL'],
       ['Result', (r) => `ซีล ${r.seal_intact ? '✔' : '✘'} ตู้ ${r.condition_ok ? '✔' : '✘'} เอกสาร ${r.docs_ok ? '✔' : '✘'}`], ['Pass/Fail', (r) => r.result], ['Corrective action', (r) => esc(r.corrective || '')]], [sel])}
       <br><b>ส่วน ข ใบสุ่มรายพาเลท</b>${tableHtml([['No.', (r) => esc(r.pallet_no)], ['Check item', (r) => `${esc(r.sku_code)} Lot ${esc(r.lot_no)}`], ['Standard', () => 'OPRP-1 ฉลาก/สารก่อภูมิแพ้ · OPRP-2 อายุคงเหลือ · Critical = 0'],
@@ -273,7 +320,7 @@ PAGES['#/sorting'] = async () => {
   const ready = pallets.filter((p) => !p.open_sorting_id);
   PAGES['#/sorting'].ready = ready;
   const open = sorts.filter((s) => s.status === 'OPEN');
-  return `<h1>คัด 100% และปล่อยเข้าคลัง</h1><div class="sub">WI-VPR-QC-02 · FO-VPR-QC-02 · ยอดดึงงานมา = ผ่าน + คัดออก (ผลต่าง = 0) · สุ่มหลังคัด · หัวหน้า QC ลงนามปล่อยเข้าคลัง Q20</div>
+  return `<h1>คัด 100% และปล่อยเข้าคลัง</h1><div class="sub">WI-VPR-WH-02 · FO-VPR-WH-02 · ยอดดึงงานมา = ผ่าน + คัดออก (ผลต่าง = 0) · สุ่มหลังคัด · หัวหน้า QC ลงนามปล่อยเข้าคลัง Q20</div>
     <h2>พาเลทรอคัด</h2>${tbl([['พาเลท', (r) => `<b>${esc(r.pallet_no)}</b>`], ['สินค้า', (r) => `${esc(r.sku_code)} ${esc(r.sku_name)}`], ['Lot', (r) => esc(r.lot_no)], ['จำนวน', (r) => esc(r.qty_available)],
       ['ผลตรวจรับ', (r) => (r.insp_result ? badge(r.insp_result) : '<span class="muted">ยังไม่ตรวจรับ</span>')],
       ['', (r) => (can('receive') && r.insp_result ? `<button class="sm" data-sort="${r.id}">บันทึกการคัด</button>` : '')]], ready)}
@@ -318,7 +365,7 @@ PAGES['#/ncr'] = async () => {
       <label>แหล่งที่พบ<select name="source"><option value="STORAGE">ระหว่างจัดเก็บ</option><option value="SORTING">ระหว่างคัด</option><option value="RETURN">สินค้ารับคืน</option><option value="ENV">อุณหภูมิ/ความชื้นเกิน</option><option value="COMPLAINT">ข้อร้องเรียน</option><option value="OTHER">อื่น ๆ</option></select></label>
       <label>ระดับ<select name="severity"><option value="MAJOR">Major</option><option value="CRITICAL">Critical (ความปลอดภัย)</option><option value="MINOR">Minor</option></select></label>
       <label class="wide">รายละเอียดปัญหา<textarea name="description" required></textarea></label><div><button class="danger">Hold + เปิด NCR</button></div></form></div>` : ''}
-    <div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prtn">พิมพ์ทะเบียน NCR (FO-VPR-QA-49)</button></div>
+    <div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prtn">พิมพ์ทะเบียน NCR (FO-VPR-QA-50)</button></div>
     ${tbl([['NCR', (r) => `<b>${esc(r.no)}</b><br><span class="muted">${fmtDT(r.created_at)}</span>`], ['พาเลท / Lot', (r) => `${esc(r.pallet_no || '-')}<br>${esc(r.sku_code || '')} ${esc(r.lot_no || '')}`],
       ['ปัญหา', (r) => `${badge(r.severity)} ${esc(r.description)}`], ['กำหนดตัดสิน', (r) => `<span class="${r.status === 'OPEN' && r.due_date < today ? 'badge b-red' : ''}">${fmtDate(r.due_date)}</span>`],
       ['การตัดสิน', (r) => (r.decision ? `<b>${dec[r.decision]}</b><br>${esc(r.decision_reason)}<br><span class="muted">${esc(r.decided_name)} ${fmtDT(r.decided_at)}</span>` : '')],
@@ -328,7 +375,7 @@ PAGES['#/ncr'] = async () => {
 };
 PAGES['#/ncr'].bind = (root) => {
   const f = $('#ncrf', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/ncrs', { body: formData(f) }), 'Hold และเปิด NCR แล้ว'); };
-  $('#prtn', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-49', formName: 'NCR และทะเบียนสินค้า Hold', header: {},
+  $('#prtn', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-50', formName: 'NCR และทะเบียนสินค้า Hold', header: {},
     html: tableHtml([['NCR', (r) => esc(r.no)], ['พาเลท/Lot', (r) => `${esc(r.pallet_no || '')} ${esc(r.lot_no || '')}`], ['ปัญหา', (r) => `${r.severity} ${esc(r.description)}`], ['กำหนด', (r) => fmtDate(r.due_date)], ['การตัดสิน', (r) => `${esc(r.decision || '')} ${esc(r.decision_reason || '')}`], ['สถานะ', (r) => r.status]], PAGES['#/ncr'].rows) });
   $$('[data-dec]', root).forEach((b) => (b.onclick = async () => {
     const n = PAGES['#/ncr'].rows.find((x) => String(x.id) === b.dataset.dec);
@@ -337,7 +384,7 @@ PAGES['#/ncr'].bind = (root) => {
     if (s) act(() => api(`/ncrs/${n.id}/decide`, { body: s }), 'บันทึกการตัดสินแล้ว');
   }));
   $$('[data-close]', root).forEach((b) => (b.onclick = async () => {
-    const s = await sign('ปิด NCR', '<label class="wide">หลักฐานการดำเนินการ (เช่น เลขบันทึกทำลาย FO-VPR-QA-35 / ใบคัด / ใบเคลม)<textarea name="close_evidence" required></textarea></label>');
+    const s = await sign('ปิด NCR', '<label class="wide">หลักฐานการดำเนินการ (เช่น เลขบันทึกทำลาย FO-VPR-QA-36 / ใบคัด / ใบเคลม)<textarea name="close_evidence" required></textarea></label>');
     if (s) act(() => api(`/ncrs/${b.dataset.close}/close`, { body: s }), 'ปิด NCR แล้ว');
   }));
   $$('[data-capa]', root).forEach((b) => (b.onclick = () => {
@@ -350,7 +397,7 @@ PAGES['#/ncr'].bind = (root) => {
 PAGES['#/dispatch'] = async () => {
   const [pallets, rows] = await Promise.all([api('/pallets?status=RELEASED'), api('/dispatches'), loadMaster()]);
   pallets.sort((a, b) => (a.exp_date < b.exp_date ? -1 : 1));
-  return `<h1>จ่ายสินค้า</h1><div class="sub">SOP-VPR-QA-10 · SOP-VPR-QC-02 · จ่ายเฉพาะสถานะ "ปล่อยแล้ว" · FEFO · อายุคงเหลือตามข้อกำหนดลูกค้า · ตรวจรถขาออก (FO-VPR-QA-31) · ใบจ่ายระบุ SKU Lot จำนวน ลูกค้า/สาขา ทะเบียนรถ</div>
+  return `<h1>จ่ายสินค้า</h1><div class="sub">SOP-VPR-QA-10 · SOP-VPR-QC-01 · จ่ายเฉพาะสถานะ "ปล่อยแล้ว" · FEFO · อายุคงเหลือตามข้อกำหนดลูกค้า · ตรวจรถขาออก (FO-VPR-QA-32) · ใบจ่ายระบุ SKU Lot จำนวน ลูกค้า/สาขา ทะเบียนรถ</div>
     ${can('dispatch') ? `<div class="card"><form class="f" id="dof">
       <label class="wide">พาเลท (เรียงตามวันหมดอายุ — FEFO)<select name="pallet_id" required><option value="">— เลือก —</option>${opt(pallets, 'id', (p) => `${p.pallet_no} · ${p.sku_code} Lot ${p.lot_no} · EXP ${fmtDate(p.exp_date)} · คงเหลือ ${p.qty_available}`)}</select></label>
       <label>จำนวน (ซอง)<input type="number" name="qty" min="1" required></label>
@@ -370,12 +417,12 @@ PAGES['#/dispatch'].bind = (root) => {
 PAGES['#/env'] = async () => {
   const rows = await api('/env?days=31');
   PAGES['#/env'].rows = rows;
-  return `<h1>อุณหภูมิและความชื้นคลัง</h1><div class="sub">FO-VPR-QA-29 · SOP-VPR-QA-10 · วันละ 2 ครั้งที่จุดร้อนสุด · เกณฑ์ ≤ 30 °C และ RH ≤ 75% (แก้ได้ในค่าตั้ง) · ผู้ทวนสอบต้องไม่ใช่ผู้บันทึก</div>
+  return `<h1>อุณหภูมิและความชื้นคลัง</h1><div class="sub">FO-VPR-QA-30 · SOP-VPR-QA-10 · วันละ 2 ครั้งที่จุดร้อนสุด · เกณฑ์ ≤ 30 °C และ RH ≤ 75% (แก้ได้ในค่าตั้ง) · ผู้ทวนสอบต้องไม่ใช่ผู้บันทึก</div>
     ${can('env') ? `<div class="card"><form class="f" id="envf"><label>พื้นที่<select name="area"><option>Q19</option><option>Q20/1 ห้องคัด</option><option>Q20</option></select></label>
       <label>รอบ<select name="round"><option value="AM">เช้า</option><option value="PM">บ่าย</option></select></label>
       <label>อุณหภูมิ (°C)<input type="number" step="0.1" name="temp" required></label><label>ความชื้น (%RH)<input type="number" step="0.1" name="rh" required></label>
       <label class="wide">การแก้ไขและการประเมินสินค้าเสี่ยง (บังคับเมื่อเกินเกณฑ์)<textarea name="corrective"></textarea></label><div><button>บันทึก</button></div></form></div>` : ''}
-    <div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prte">พิมพ์ FO-VPR-QA-29</button></div>
+    <div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prte">พิมพ์ FO-VPR-QA-30</button></div>
     ${tbl([['วันเวลา', (r) => fmtDT(r.created_at)], ['พื้นที่', (r) => esc(r.area)], ['รอบ', (r) => esc(r.round)], ['°C', (r) => `${r.temp} <span class="muted">/≤${r.max_temp}</span>`], ['%RH', (r) => `${r.rh} <span class="muted">/≤${r.max_rh}</span>`],
       ['ผล', (r) => yn(r.in_spec)], ['การแก้ไข', (r) => esc(r.corrective || '')], ['ผู้บันทึก', (r) => esc(r.recorder)],
       ['ทวนสอบ', (r) => (r.verifier ? `${esc(r.verifier)}<br><span class="muted">${fmtDT(r.verified_at)}</span>` : can('env_verify') ? `<button class="sm sec" data-ver="${r.id}">ทวนสอบ</button>` : '')]], rows)}`;
@@ -383,7 +430,7 @@ PAGES['#/env'] = async () => {
 PAGES['#/env'].bind = (root) => {
   const f = $('#envf', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/env', { body: formData(f) }), 'บันทึกแล้ว'); };
   $$('[data-ver]', root).forEach((b) => (b.onclick = () => act(() => api(`/env/${b.dataset.ver}/verify`, { body: {} }), 'ทวนสอบแล้ว')));
-  $('#prte', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-29', formName: 'บันทึกอุณหภูมิและความชื้นคลัง', header: { 'เกณฑ์': '≤ 30 °C · RH ≤ 75%' },
+  $('#prte', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-30', formName: 'บันทึกอุณหภูมิและความชื้นคลัง', header: { 'เกณฑ์': '≤ 30 °C · RH ≤ 75%' },
     html: tableHtml([['No.', (r) => r.id], ['วันเวลา', (r) => fmtDT(r.created_at)], ['พื้นที่/รอบ', (r) => `${esc(r.area)} ${r.round}`], ['Result', (r) => `${r.temp} °C / ${r.rh} %RH`], ['Pass/Fail', (r) => (r.in_spec ? 'Pass' : 'Fail')], ['Corrective action', (r) => esc(r.corrective || '')], ['Operator', (r) => esc(r.recorder)], ['Verified', (r) => esc(r.verifier || '')]], PAGES['#/env'].rows) });
 };
 
@@ -407,7 +454,7 @@ PAGES['#/trace'] = async () => {
       <h2>Mass balance</h2><div class="alert ${b.pct === 100 ? 'green' : 'red'}">รับ ${b.received} = คงคลัง ${b.inStock} + จ่าย ${b.dispatched} + คัดออก/ทำลาย ${b.rejected} → อธิบายได้ ${b.accounted} (${b.pct}%)</div>
       <h2>บันทึกที่เกี่ยวข้อง</h2><p>ตรวจรับ ${t.inspections.length} · คัด ${t.sortings.length} · NCR ${t.ncrs.map((n) => esc(n.no)).join(', ') || '-'} · ข้อร้องเรียน ${t.complaints.map((n) => esc(n.no)).join(', ') || '-'}</p></div>`;
   }
-  return `<h1>สอบกลับ / Mock recall</h1><div class="sub">SOP-VPR-QA-17, 19 · ISO 22000 ข้อ 8.3, 8.9.5 · เกณฑ์: สอบกลับครบ ≤ 2 ชม. ยอดตรง 100% · ทดสอบปีละ 2 ครั้ง (FO-VPR-QA-47/52)</div>
+  return `<h1>สอบกลับ / Mock recall</h1><div class="sub">SOP-VPR-QA-17, 19 · ISO 22000 ข้อ 8.3, 8.9.5 · เกณฑ์: สอบกลับครบ ≤ 2 ชม. ยอดตรง 100% · ทดสอบปีละ 2 ครั้ง (FO-VPR-QA-48/53)</div>
     <div class="card noprint"><form class="f" id="trf"><label class="wide">ค้นหา Lot / SKU<input name="q" id="lotq" placeholder="พิมพ์เลข Lot หรือรหัสสินค้า"></label></form><div id="lotres"></div></div>
     ${out}
     <h2>ประวัติการทดสอบ</h2>${tbl([['เลขที่', (r) => esc(r.no)], ['ประเภท', (r) => esc(r.test_type)], ['Lot', (r) => `${esc(r.sku_code)} ${esc(r.lot_no)}`], ['เวลา (นาที)', (r) => r.minutes], ['ยอดตรง', (r) => `${r.balance_pct}%`], ['ผล', (r) => badge(r.result)], ['หมายเหตุ', (r) => esc(r.remarks || '')]], tests)}`;
@@ -429,7 +476,7 @@ PAGES['#/trace'].bind = (root) => {
   tick.i = setInterval(tick, 1000); tick();
   const sv = $('#savett', root);
   if (sv) sv.onclick = async () => {
-    const box = modal(`<h2>บันทึกผลทดสอบระบบสอบกลับ</h2><form class="f" id="ttf"><label>ประเภท<select name="test_type"><option value="TRACE_TEST">ทดสอบสอบกลับ (FO-VPR-QA-47)</option><option value="MOCK_RECALL">Mock recall (FO-VPR-QA-52)</option></select></label>
+    const box = modal(`<h2>บันทึกผลทดสอบระบบสอบกลับ</h2><form class="f" id="ttf"><label>ประเภท<select name="test_type"><option value="TRACE_TEST">ทดสอบสอบกลับ (FO-VPR-QA-48)</option><option value="MOCK_RECALL">Mock recall (FO-VPR-QA-53)</option></select></label>
       <label>เวลาเริ่ม<input type="datetime-local" name="started_local" value="${new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></label>
       <label class="wide">หมายเหตุ (ทีม การติดต่อนอกเวลา ผลการแจ้งลูกค้า)<textarea name="remarks"></textarea></label><div class="row wide"><button>บันทึก</button><button type="button" class="sec" id="cx">ยกเลิก</button></div></form>`);
     $('#cx', box).onclick = closeModal;
@@ -444,7 +491,7 @@ PAGES['#/trace'].bind = (root) => {
     const s = await sign(`Hold สินค้าคงคลังทั้งหมดของ Lot ${t.lot.lot_no} (ใช้เมื่อเรียกคืน/สงสัยความปลอดภัย)`, '<label class="wide">เหตุผล<textarea name="reason" required></textarea></label>');
     if (s) act(async () => { const r = await api(`/lots/${t.lot.id}/hold-all`, { body: s }); toast(`Hold ${r.held} พาเลท: ${r.ncrs.join(', ')}`); }, null);
   };
-  $('#prtt', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-47', formName: 'บันทึกการทดสอบระบบสอบกลับ', header: { 'Lot': t.lot.lot_no, 'สินค้า': `${t.lot.sku_code} ${t.lot.sku_name}`, 'ผู้ผลิต': t.lot.supplier_name },
+  $('#prtt', root).onclick = () => printDoc({ formCode: 'FO-VPR-QA-48', formName: 'บันทึกการทดสอบระบบสอบกลับ', header: { 'Lot': t.lot.lot_no, 'สินค้า': `${t.lot.sku_code} ${t.lot.sku_name}`, 'ผู้ผลิต': t.lot.supplier_name },
     html: tableHtml([['พาเลท', (r) => esc(r.pallet_no)], ['รับ', (r) => r.qty_received], ['คงคลัง', (r) => r.qty_available], ['จ่าย', (r) => r.qty_dispatched], ['คัดออก', (r) => r.qty_rejected], ['สถานะ', (r) => r.status]], t.pallets)
       + '<br>' + tableHtml([['ใบจ่าย', (r) => esc(r.no)], ['ลูกค้า/สาขา', (r) => `${esc(r.customer_name)} ${esc(r.branch || '')}`], ['จำนวน', (r) => r.qty], ['วันที่', (r) => fmtDT(r.created_at)], ['รถ', (r) => esc(r.truck_no)]], t.dispatches)
       + `<p><b>Mass balance:</b> รับ ${t.balance.received} = คงคลัง ${t.balance.inStock} + จ่าย ${t.balance.dispatched} + คัดออก ${t.balance.rejected} (${t.balance.pct}%)</p>` });

@@ -184,7 +184,7 @@ PAGES['#/training'] = async () => {
       </tbody></table></div><p class="muted">${m.courses.map((k) => `${esc(k.code)} = ${esc(k.name)}`).join(' · ')}</p>`;
   } else if (tb.cur === 'REC') {
     const recs = await api('/training-records');
-    body = `${can('training') ? `<div class="card"><h2 style="margin-top:0">บันทึกผลการอบรม (FO-VPR-QA-04/05)</h2><form class="f" id="trf">
+    body = `${can('training') ? `<div class="card"><h2 style="margin-top:0">บันทึกผลการอบรม (FO-VPR-QA-12/13)</h2><form class="f" id="trf">
       <label>หลักสูตร<select name="course_id" required>${opt(courses.filter((k) => k.status === 'ACTIVE'), 'id', (k) => `${k.code} ${k.name}`)}</select></label>
       <label>ผู้ใช้ในระบบ<select name="user_id"><option value="">— พนักงานที่ไม่มีบัญชี —</option>${opt(users.filter((u) => u.active), 'id', (u) => `${u.name} (${u.role})`)}</select></label>
       <label>ชื่อพนักงาน (ถ้าไม่มีบัญชี)<input name="employee_name"></label><label>ตำแหน่ง<input name="position"></label>
@@ -228,14 +228,14 @@ PAGES['#/training'].bind = (root) => {
       <label>สถานะ<select name="status"><option ${k.status === 'ACTIVE' ? 'selected' : ''}>ACTIVE</option><option ${k.status === 'INACTIVE' ? 'selected' : ''}>INACTIVE</option></select></label>`);
     if (d) act(() => api(`/courses/${k.id}`, { method: 'PUT', body: d }), 'บันทึกแล้ว');
   }));
-  const pm = $('#prtmx', root); if (pm) pm.onclick = () => { const m = PAGES['#/training'].m; printDoc({ formCode: 'FO-VPR-QA-03', formName: 'Training Matrix', header: { 'ความครอบคลุม': `${m.pct}%` },
+  const pm = $('#prtmx', root); if (pm) pm.onclick = () => { const m = PAGES['#/training'].m; printDoc({ formCode: 'FO-VPR-QA-10', formName: 'Training Matrix', header: { 'ความครอบคลุม': `${m.pct}%` },
     html: tableHtml([['ชื่อ', (r) => esc(r.name)], ['ตำแหน่ง', (r) => esc(r.role)], ...m.courses.map((k, i) => [k.code, (r) => (r.cells[i].s === '-' ? '–' : `${TS[r.cells[i].s][1]} ${r.cells[i].exp ? fmtDate(r.cells[i].exp) : ''}`)])], m.rows) }); };
 };
 
-// ---------- supplier: FO-14 evaluation, FO-16 scorecard, FO-17 SCAR ----------
+// ---------- supplier: FO-01 evaluation, FO-17 scorecard, FO-18 SCAR ----------
 const EVAL_CRIT = [['ระบบความปลอดภัยอาหาร (GMP/HACCP/FSSC/BRC)', 30], ['ประวัติคุณภาพ/ผลตรวจตัวอย่าง', 25], ['เอกสาร Spec, CoA, Allergen declaration', 20], ['ความสามารถสอบกลับ/เรียกคืน', 15], ['การสื่อสารและการตอบสนอง', 10]];
 PAGES['#/supplier'] = async () => {
-  const tb = tabBar('supTab', [['EVAL', 'ประเมินผู้ผลิตใหม่ (FO-14)'], ['SCORE', 'Scorecard รายเดือน (FO-16)'], ['SCAR', 'SCAR (FO-17)']], 'SCAR');
+  const tb = tabBar('supTab', [['EVAL', 'ประเมินผู้ผลิตใหม่ (FO-01)'], ['SCORE', 'Scorecard รายเดือน (FO-17)'], ['SCAR', 'SCAR (FO-18)']], 'SCAR');
   await loadMaster();
   let body = '';
   if (tb.cur === 'EVAL') {
@@ -253,7 +253,7 @@ PAGES['#/supplier'] = async () => {
   } else if (tb.cur === 'SCORE') {
     const period = sessionStorage.scPeriod || new Date().toISOString().slice(0, 7);
     const sc = await api(`/supplier-scorecards?period=${period}`); PAGES['#/supplier'].sc = sc;
-    body = `<div class="row noprint" style="margin-bottom:8px"><label>งวด <input type="month" id="scp" value="${period}"></label><button class="sec" id="prtsc">พิมพ์ FO-VPR-QA-16</button></div>
+    body = `<div class="row noprint" style="margin-bottom:8px"><label>งวด <input type="month" id="scp" value="${period}"></label><button class="sec" id="prtsc">พิมพ์ FO-VPR-QA-17</button></div>
       <p class="muted">คะแนน = รับ Lot ผ่าน 40 + ไม่มี Critical 20 (−10/ครั้ง) + ข้อร้องเรียน 10 (−5/เรื่อง) + ส่งเอกสารตรงเวลา 15 + ตอบ SCAR ตรงเวลา 15 · ผ่าน ≥ 80 · ข้อมูล Lot/Critical/ข้อร้องเรียนดึงจากระบบอัตโนมัติ</p>
       ${tbl([['ผู้ผลิต', (r) => `${esc(r.code)} ${esc(r.name)}<br>${badge(r.asl_status)}`], ['Lot รับ / ไม่ผ่าน', (r) => `${r.lots_total} / ${r.lots_failed}`], ['Critical', (r) => r.criticals], ['ข้อร้องเรียน', (r) => r.complaints],
         ['เอกสารตรงเวลา %', (r) => (r.saved ? r.saved.docs_ontime_pct : '-')], ['ตอบ SCAR %', (r) => (r.saved ? r.saved.scar_response_pct : '-')],
@@ -289,7 +289,7 @@ PAGES['#/supplier'].bind = (root) => {
       <label>ตอบ SCAR ตรงเวลา (%)<input type="number" name="scar_response_pct" min="0" max="100" value="${r.saved?.scar_response_pct ?? 100}"></label><label class="wide">หมายเหตุ<input name="remarks" value="${esc(r.saved?.remarks || '')}"></label>`);
     if (d) act(() => api('/supplier-scorecards', { body: { ...d, supplier_id: r.id, period: r.period } }), 'บันทึกแล้ว');
   }));
-  const ps = $('#prtsc', root); if (ps) ps.onclick = () => printDoc({ formCode: 'FO-VPR-QA-16', formName: 'Supplier scorecard รายเดือน', header: { 'งวด': PAGES['#/supplier'].sc[0]?.period || '' },
+  const ps = $('#prtsc', root); if (ps) ps.onclick = () => printDoc({ formCode: 'FO-VPR-QA-17', formName: 'Supplier scorecard รายเดือน', header: { 'งวด': PAGES['#/supplier'].sc[0]?.period || '' },
     html: tableHtml([['ผู้ผลิต', (r) => `${esc(r.code)} ${esc(r.name)}`], ['Lot/ไม่ผ่าน', (r) => `${r.lots_total}/${r.lots_failed}`], ['Critical', (r) => r.criticals], ['ร้องเรียน', (r) => r.complaints], ['คะแนน', (r) => (r.saved ? r.saved.score : '')], ['ผล', (r) => (r.saved ? r.saved.result : '')]], PAGES['#/supplier'].sc) });
   const sf = $('#scf', root); if (sf) sf.onsubmit = (e) => { e.preventDefault(); act(() => api('/scars', { body: formData(sf) }), 'ออก SCAR แล้ว'); };
   $$('[data-scr]', root).forEach((b) => (b.onclick = async () => {
@@ -303,20 +303,20 @@ PAGES['#/supplier'].bind = (root) => {
       <label>ผล<select name="verify_result"><option value="PASS">ผ่าน — ปิด SCAR</option><option value="FAIL">ไม่ผ่าน — ส่งกลับผู้ผลิต</option></select></label>`);
     if (s) act(() => api(`/scars/${b.dataset.scv}/verify`, { body: s }), 'บันทึกแล้ว');
   }));
-  const pr = $('#prtscar', root); if (pr) pr.onclick = () => printDoc({ formCode: 'FO-VPR-QA-17', formName: 'ทะเบียน SCAR', header: {},
+  const pr = $('#prtscar', root); if (pr) pr.onclick = () => printDoc({ formCode: 'FO-VPR-QA-18', formName: 'ทะเบียน SCAR', header: {},
     html: tableHtml([['SCAR', (r) => esc(r.no)], ['ผู้ผลิต', (r) => esc(r.supplier_name)], ['ปัญหา', (r) => `${r.severity} ${esc(r.issue)}`], ['กำหนดตอบ', (r) => fmtDate(r.response_due)], ['คำตอบ', (r) => esc(r.supplier_action || '')], ['ทวนสอบ', (r) => `${esc(r.verify_lot || '')} ${r.verify_result || ''}`], ['สถานะ', (r) => r.status]], PAGES['#/supplier'].scars) });
 };
 
 // ---------- HACCP / OPRP plan ----------
 const yesNo = (v) => (v === 1 ? 'ใช่' : v === 0 ? 'ไม่' : '–');
 PAGES['#/haccp'] = async () => {
-  const tb = tabBar('hcTab', [['HA', 'วิเคราะห์อันตราย (FO-43)'], ['PLAN', 'OPRP / HACCP Plan (FO-44)'], ['INFO', 'สินค้า & Flow (FO-41/42)'], ['FST', 'ทีมความปลอดภัยอาหาร']], 'PLAN');
+  const tb = tabBar('hcTab', [['HA', 'วิเคราะห์อันตราย (FO-44)'], ['PLAN', 'OPRP / HACCP Plan (FO-45)'], ['INFO', 'สินค้า & Flow (FO-42/43)'], ['FST', 'ทีมความปลอดภัยอาหาร']], 'PLAN');
   const d = await api('/haccp'); PAGES['#/haccp'].d = d;
   const edit = can('haccp');
   let body = '';
   if (tb.cur === 'HA') {
     body = `<p class="muted">คะแนน = โอกาส (1–5) × ความรุนแรง (1–5) · ≥ ${d.significant} = มีนัยสำคัญ → Decision tree (Codex 2022): Q1 มีมาตรการควบคุม? Q2 ขั้นตอนนี้ออกแบบมาเพื่อขจัด/ลดอันตราย? Q3 อันตรายเพิ่มถึงระดับยอมรับไม่ได้? Q4 ขั้นตอนถัดไปขจัดได้? Q5 มีค่าวิกฤตที่วัดได้และเฝ้าระวังทันเวลา? (ไม่ใช่ → OPRP ตาม ISO 22000 ข้อ 8.5.2.4)</p>
-      <div class="row noprint" style="margin-bottom:8px">${edit ? '<button id="newhz">เพิ่มอันตราย</button>' : ''}<button class="sec" id="prtha">พิมพ์ FO-VPR-QA-43</button></div>
+      <div class="row noprint" style="margin-bottom:8px">${edit ? '<button id="newhz">เพิ่มอันตราย</button>' : ''}<button class="sec" id="prtha">พิมพ์ FO-VPR-QA-44</button></div>
       ${tbl([['ขั้นตอน', (r) => `${r.step_no}. ${esc(r.step)}`], ['ประเภท', (r) => esc(HT[r.hazard_type])], ['อันตราย / แหล่งที่มา', (r) => `${esc(r.hazard)}<br><span class="muted">${esc(r.source || '')}</span>`],
         ['L×S', (r) => `${r.likelihood}×${r.severity} = <b>${r.score}</b>${r.significant ? ' <span class="badge b-red">มีนัยสำคัญ</span>' : ''}`], ['มาตรการควบคุม', (r) => esc(r.control_measure || '')],
         ['Q1–Q5', (r) => (r.significant ? [r.q1, r.q2, r.q3, r.q4, r.q5].map(yesNo).join(' / ') : '–')], ['ผล', (r) => `${clsBadge(r.classification)} ${esc(r.plan_code || '')}`], ['เหตุผล', (r) => esc(r.justification || '')],
@@ -324,7 +324,7 @@ PAGES['#/haccp'] = async () => {
   } else if (tb.cur === 'PLAN') {
     const nc = d.info.find((x) => x.key === 'no_ccp_rationale');
     body = `<div class="alert amber"><b>CCP:</b> ไม่มี (${d.hazards.filter((h) => h.classification === 'CCP').length} รายการ) — ${nl(nc?.value)}</div>
-      <div class="row noprint" style="margin-bottom:8px">${edit ? '<button id="newplan">เพิ่ม OPRP/CCP</button>' : ''}<button class="sec" id="prtplan">พิมพ์ FO-VPR-QA-44</button></div>
+      <div class="row noprint" style="margin-bottom:8px">${edit ? '<button id="newplan">เพิ่ม OPRP/CCP</button>' : ''}<button class="sec" id="prtplan">พิมพ์ FO-VPR-QA-45</button></div>
       ${d.plans.map((p) => `<div class="card"><div class="row space"><h2 style="margin:0">${clsBadge(p.ctype)} ${esc(p.code)} · ${esc(p.step)}</h2>${edit ? `<button class="sm sec" data-plan="${p.id}">แก้ไข</button>` : ''}</div>
         <div class="tbl" style="margin-top:8px"><table><tbody>
         <tr><th style="width:220px">อันตรายที่มีนัยสำคัญ</th><td>${esc(p.hazard)}</td></tr><tr><th>มาตรการควบคุม</th><td>${esc(p.control_measure)}</td></tr>
@@ -334,7 +334,7 @@ PAGES['#/haccp'] = async () => {
         <tr><th>การทวนสอบ (Verification)</th><td>${esc(p.verification || '')}</td></tr><tr><th>การยืนยันความใช้ได้ (Validation)</th><td>${esc(p.validation || '')}</td></tr><tr><th>บันทึก</th><td>${esc(p.records || '')}</td></tr>
         </tbody></table></div></div>`).join('')}`;
   } else if (tb.cur === 'INFO') {
-    body = `<div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prtinfo">พิมพ์ FO-VPR-QA-41/42</button></div>` + d.info.map((x) => `<div class="card"><div class="row space"><h2 style="margin:0">${esc(x.title)} <span class="muted">${esc(x.form_code || '')}</span></h2>
+    body = `<div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prtinfo">พิมพ์ FO-VPR-QA-42/43</button></div>` + d.info.map((x) => `<div class="card"><div class="row space"><h2 style="margin:0">${esc(x.title)} <span class="muted">${esc(x.form_code || '')}</span></h2>
       ${edit ? `<button class="sm sec" data-info="${esc(x.key)}">แก้ไข</button>` : ''}</div><p>${nl(x.value)}</p>${x.updated_at ? `<p class="muted">แก้ไขล่าสุด ${esc(x.updated_by_name || '')} ${fmtDT(x.updated_at)}</p>` : ''}</div>`).join('');
   } else {
     body = `${edit ? `<div class="card"><form class="f" id="fstf"><label>ชื่อ-สกุล<input name="name" required></label><label>ตำแหน่ง<input name="position"></label>
@@ -365,7 +365,7 @@ function planForm(p = {}) {
 PAGES['#/haccp'].bind = (root) => {
   const d = PAGES['#/haccp'].d;
   const hzModal = (h) => {
-    const box = modal(`<h2>${h ? 'แก้ไขอันตราย' : 'เพิ่มอันตราย'} (FO-VPR-QA-43)</h2><form class="f" id="hzf">${hazardForm(h)}${h ? '<label class="wide">เหตุผลการแก้ไข<input name="reason" required></label>' : ''}
+    const box = modal(`<h2>${h ? 'แก้ไขอันตราย' : 'เพิ่มอันตราย'} (FO-VPR-QA-44)</h2><form class="f" id="hzf">${hazardForm(h)}${h ? '<label class="wide">เหตุผลการแก้ไข<input name="reason" required></label>' : ''}
       <div class="row wide"><button>บันทึก</button>${h ? '<button type="button" class="danger" id="hzdel">ยกเลิกรายการ</button>' : ''}<button type="button" class="sec" onclick="closeModal()">ปิด</button></div></form>`);
     $('#hzf', box).onsubmit = (e) => { e.preventDefault(); const b = formData(e.target); closeModal(); act(() => api(h ? `/hazards/${h.id}` : '/hazards', { method: h ? 'PUT' : 'POST', body: b }), 'บันทึกแล้ว'); };
     const del = $('#hzdel', box); if (del) del.onclick = () => { const reason = $('[name=reason]', box).value; if (!reason) return toast('กรุณาระบุเหตุผล', true); closeModal(); act(() => api(`/hazards/${h.id}`, { method: 'PUT', body: { status: 'OBSOLETE', reason } }), 'ยกเลิกแล้ว'); };
@@ -373,7 +373,7 @@ PAGES['#/haccp'].bind = (root) => {
   const nh = $('#newhz', root); if (nh) nh.onclick = () => hzModal(null);
   $$('[data-hz]', root).forEach((b) => (b.onclick = () => hzModal(d.hazards.find((x) => String(x.id) === b.dataset.hz))));
   const plModal = (p) => {
-    const box = modal(`<h2>${p ? `แก้ไข ${esc(p.code)}` : 'เพิ่ม OPRP/CCP'} (FO-VPR-QA-44)</h2><form class="f" id="plf">${planForm(p || {})}${p ? '<label class="wide">เหตุผลการแก้ไข<input name="reason" required></label>' : ''}
+    const box = modal(`<h2>${p ? `แก้ไข ${esc(p.code)}` : 'เพิ่ม OPRP/CCP'} (FO-VPR-QA-45)</h2><form class="f" id="plf">${planForm(p || {})}${p ? '<label class="wide">เหตุผลการแก้ไข<input name="reason" required></label>' : ''}
       <div class="row wide"><button>บันทึก</button><button type="button" class="sec" onclick="closeModal()">ปิด</button></div></form>`);
     $('#plf', box).onsubmit = (e) => { e.preventDefault(); const b = formData(e.target); closeModal(); act(() => api(p ? `/control-plans/${p.id}` : '/control-plans', { method: p ? 'PUT' : 'POST', body: b }), 'บันทึกแล้ว'); };
   };
@@ -386,12 +386,12 @@ PAGES['#/haccp'].bind = (root) => {
   }));
   const ff = $('#fstf', root); if (ff) ff.onsubmit = (e) => { e.preventDefault(); act(() => api('/fst', { body: formData(ff) }), 'เพิ่มแล้ว'); };
   $$('[data-fstx]', root).forEach((b) => (b.onclick = async () => { const r = await askReason('ถอดสมาชิกออกจากทีม'); if (r) act(() => api(`/fst/${b.dataset.fstx}`, { method: 'PUT', body: { ...r, status: 'INACTIVE' } }), 'บันทึกแล้ว'); }));
-  const ph1 = $('#prtha', root); if (ph1) ph1.onclick = () => printDoc({ formCode: 'FO-VPR-QA-43', formName: 'การวิเคราะห์อันตรายและการจัดกลุ่มมาตรการควบคุม', header: { 'เกณฑ์นัยสำคัญ': `L×S ≥ ${d.significant}` },
+  const ph1 = $('#prtha', root); if (ph1) ph1.onclick = () => printDoc({ formCode: 'FO-VPR-QA-44', formName: 'การวิเคราะห์อันตรายและการจัดกลุ่มมาตรการควบคุม', header: { 'เกณฑ์นัยสำคัญ': `L×S ≥ ${d.significant}` },
     html: tableHtml([['ขั้นตอน', (r) => `${r.step_no}. ${esc(r.step)}`], ['ประเภท', (r) => esc(HT[r.hazard_type])], ['อันตราย', (r) => esc(r.hazard)], ['L', (r) => r.likelihood], ['S', (r) => r.severity], ['คะแนน', (r) => r.score], ['มาตรการควบคุม', (r) => esc(r.control_measure || '')], ['Q1–Q5', (r) => (r.significant ? [r.q1, r.q2, r.q3, r.q4, r.q5].map(yesNo).join('/') : '–')], ['ผล', (r) => `${r.classification} ${esc(r.plan_code || '')}`], ['เหตุผล', (r) => esc(r.justification || '')]], d.hazards) });
-  const pp = $('#prtplan', root); if (pp) pp.onclick = () => printDoc({ formCode: 'FO-VPR-QA-44', formName: 'แผน OPRP / HACCP Plan', header: { CCP: 'ไม่มี (ดูเหตุผล)' },
+  const pp = $('#prtplan', root); if (pp) pp.onclick = () => printDoc({ formCode: 'FO-VPR-QA-45', formName: 'แผน OPRP / HACCP Plan', header: { CCP: 'ไม่มี (ดูเหตุผล)' },
     html: tableHtml([['รหัส', (r) => `${r.ctype} ${esc(r.code)}`], ['ขั้นตอน/อันตราย', (r) => `${esc(r.step)}<br>${esc(r.hazard)}`], ['มาตรการ', (r) => esc(r.control_measure)], ['เกณฑ์', (r) => esc(r.criteria)], ['เฝ้าระวัง', (r) => `${esc(r.mon_what || '')} / ${esc(r.mon_how || '')} / ${esc(r.mon_frequency || '')} / ${esc(r.mon_who || '')}`], ['Correction / CA', (r) => `${esc(r.correction || '')}<br>${esc(r.corrective_action || '')}`], ['Verification', (r) => esc(r.verification || '')], ['บันทึก', (r) => esc(r.records || '')]], d.plans)
       + `<p><b>เหตุผลที่ไม่มี CCP:</b> ${nl(d.info.find((x) => x.key === 'no_ccp_rationale')?.value)}</p>` });
-  const pi = $('#prtinfo', root); if (pi) pi.onclick = () => printDoc({ formCode: 'FO-VPR-QA-41/42', formName: 'รายละเอียดสินค้า การใช้ที่ตั้งใจ และแผนภูมิกระบวนการ', header: {},
+  const pi = $('#prtinfo', root); if (pi) pi.onclick = () => printDoc({ formCode: 'FO-VPR-QA-42/43', formName: 'รายละเอียดสินค้า การใช้ที่ตั้งใจ และแผนภูมิกระบวนการ', header: {},
     html: tableHtml([['หัวข้อ', (x) => `<b>${esc(x.title)}</b>`], ['รายละเอียด', (x) => nl(x.value)]], d.info) });
 };
 
