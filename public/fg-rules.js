@@ -34,17 +34,51 @@ export const DEFECTS = [
 export const DEFECT = Object.fromEntries(DEFECTS.map((d) => [d.code, d]));
 export const NO_TASTE_CODES = ['C1', 'C4', 'C5', 'C6'];
 
-// FO-VPR-WH-01 part A container checks. fail: HOLD = Hold whole lot, STRICT = strict (tightened) sorting
-export const CONTAINER_CHECKS = [
-  { key: 'seal', label: 'เลขซีลตรงเอกสาร ไม่มีรอยตัด งัด หรือซีลซ้อน', ref: 'Food Defense', fail: 'HOLD' },
-  { key: 'clean', label: 'ภายในตู้แห้ง สะอาด ไม่มีคราบน้ำ ราดำ', ref: 'OPRP-1', fail: 'STRICT' },
-  { key: 'pest', label: 'ไม่มีแมลง มูลสัตว์ หรือร่องรอยสัตว์', ref: 'OPRP-1', fail: 'HOLD' },
-  { key: 'odor', label: 'ไม่มีกลิ่นผิดปกติหรือกลิ่นสารเคมี', ref: 'OPRP-1', fail: 'STRICT' },
-  { key: 'docs', label: 'CI/PI, Packing List ตรงกับสินค้า (Lot, MFD, BBF, จำนวน)', ref: 'Traceability', fail: 'HOLD' },
-  { key: 'label', label: 'ฉลากไทย เลข อย. สารก่อภูมิแพ้ ตรงกับฉลากที่อนุมัติ', ref: 'OPRP-2', fail: 'HOLD' },
-  { key: 'shelf', label: 'อายุคงเหลือ ณ วันรับ ไม่ต่ำกว่าเกณฑ์', ref: 'Spec', fail: 'HOLD' },
-  { key: 'cartons', label: 'ลังไม่เปียก ฉีก บุบ', ref: 'WI-01', fail: 'STRICT' },
+// FO-VPR-WH-01 part A (paper form Rev.00), SOP-VPR-WH-01 7.2-7.4.
+// fail: HOLD = Hold the lot at once (Head of Technical decides) · DOCS = Hold awaiting documents · STRICT = strict sorting.
+// na: the item may be marked "not required" (COA / Health Certificate only when the Spec or customer asks for it).
+export const CONTAINER_SECTIONS = [
+  { no: 1, title: 'ข้อมูลตู้คอนเทนเนอร์' },
+  { no: 2, title: 'ตรวจเอกสารนำเข้าและฉลากภาษาไทย (OPRP-1)' },
 ];
+export const CONTAINER_CHECKS = [
+  { key: 'seal', sec: 1, label: 'สภาพซีลสมบูรณ์ เลขซีลตรงเอกสาร', ref: 'Food Defense', fail: 'HOLD' },
+  { key: 'tamper', sec: 1, label: 'ไม่มีร่องรอยงัดแงะ', ref: 'Food Defense', fail: 'HOLD' },
+  { key: 'clean', sec: 1, label: 'ภายในตู้สะอาด', ref: 'SOP 7.2', fail: 'STRICT' },
+  { key: 'dry', sec: 1, label: 'ไม่มีคราบน้ำ / ความชื้น', ref: 'SOP 7.2', fail: 'STRICT' },
+  { key: 'odor', sec: 1, label: 'ไม่มีกลิ่นผิดปกติ', ref: 'SOP 7.2', fail: 'STRICT' },
+  { key: 'pest', sec: 1, label: 'ไม่มีแมลง / ร่องรอยสัตว์', ref: 'SOP 7.2', fail: 'HOLD' },
+  { key: 'chem', sec: 1, label: 'ไม่มีสารเคมี / สินค้าอื่นปน', ref: 'SOP 7.2', fail: 'HOLD' },
+  { key: 'docs', sec: 2, label: 'CI/PI, Packing List และ PO ตรงกัน (รายการ Lot MFD BBF จำนวนลัง)', ref: 'ข้อ 1', fail: 'DOCS' },
+  { key: 'permit', sec: 2, label: 'ใบอนุญาตนำเข้าและทะเบียน อย. ของทุกรายการยังไม่หมดอายุ', ref: 'ข้อ 2', fail: 'HOLD' },
+  { key: 'label', sec: 2, label: 'ฉลากภาษาไทยครบและตรงกับฉลากที่อนุมัติ (ชื่อ ผู้นำเข้า ปริมาณสุทธิ วันที่)', ref: 'ข้อ 3', fail: 'HOLD' },
+  { key: 'fda', sec: 2, label: 'เลข อย. บนฉลากตรงกับทะเบียน', ref: 'ข้อ 4', fail: 'HOLD' },
+  { key: 'allergen', sec: 2, label: 'ข้อความ "ข้อมูลสำหรับผู้แพ้อาหาร" ตรงกับ Spec ผู้ผลิต', ref: 'ข้อ 5', fail: 'HOLD' },
+  { key: 'coa', sec: 2, label: 'COA / Health Certificate (เฉพาะรายการที่ Spec หรือลูกค้ากำหนด)', ref: 'ข้อ 6', fail: 'DOCS', na: true },
+];
+// Lots recorded before the Rev.00 paper form (8 items) keep their own labels for display and printing.
+export const LEGACY_CONTAINER_LABELS = {
+  seal: 'เลขซีลตรงเอกสาร ไม่มีรอยตัด งัด หรือซีลซ้อน', clean: 'ภายในตู้แห้ง สะอาด ไม่มีคราบน้ำ ราดำ', pest: 'ไม่มีแมลง มูลสัตว์ หรือร่องรอยสัตว์',
+  odor: 'ไม่มีกลิ่นผิดปกติหรือกลิ่นสารเคมี', docs: 'CI/PI, Packing List ตรงกับสินค้า (Lot, MFD, BBF, จำนวน)', label: 'ฉลากไทย เลข อย. สารก่อภูมิแพ้ ตรงกับฉลากที่อนุมัติ',
+  shelf: 'อายุคงเหลือ ณ วันรับ ไม่ต่ำกว่าเกณฑ์', cartons: 'ลังไม่เปียก ฉีก บุบ',
+};
+export const CONTAINER_TYPES = ['20 ft', '40 ft', '40 ft HC', 'อื่น ๆ'];
+export const STACKS_PER_PALLET = 5;
+// Minimum remaining shelf life at receipt: 2/3 of total shelf life (WI-VPR-WH-01 step 4, proposed value pending 7-Eleven).
+export const DEFAULT_MIN_REMAINING_PCT = 66.7;
+
+const DAY = 86400000;
+const dayNo = (d) => Math.floor(Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / DAY);
+/** Remaining shelf life on the receiving day (FO-VPR-WH-01 part A section 3). null when MFD or BBF is missing. */
+export function remainingLife(mfd, bbf, receivedOn, minPct = DEFAULT_MIN_REMAINING_PCT) {
+  if (!mfd || !bbf || !receivedOn) return null;
+  const total = dayNo(bbf) - dayNo(mfd), left = dayNo(bbf) - dayNo(receivedOn);
+  if (!(total > 0)) return { error: 'BBF ต้องหลัง MFD' };
+  const pct = Math.round((left / total) * 1000) / 10;
+  const minDays = Math.round((total * minPct) / 100);
+  return { totalDays: total, months: Math.round((total / 30.44) * 10) / 10, leftDays: left, pct, minDays, ok: left >= minDays };
+}
+
 export const CARTONS_PER_PALLET_PRESETS = [40, 60, 90, 104];
 export const GROUP_NAME = { 1: 'กลุ่มแรก', 2: 'กลุ่มกลาง', 3: 'กลุ่มท้าย' };
 export const LAYERS = ['ล่าง', 'กลาง', 'บน'];
@@ -199,18 +233,27 @@ export function evaluateLot(lot, pallets) {
     hasCritical: triggers.length > 0 };
 }
 
-/** Initial lot state from the container check (part A). */
-export function containerOutcome(checks) {
-  const holds = [], stricts = [];
+/** Initial lot state from the container check (part A). shelf = result of remainingLife(), or a manual true/false. */
+export function containerOutcome(checks, shelf) {
+  const holds = [], docs = [], stricts = [];
   for (const c of CONTAINER_CHECKS) {
     const v = checks?.[c.key];
+    if (c.na && v === 'na') continue;
     if (v !== true && v !== false) throw new Error(`กรุณาตรวจให้ครบทุกข้อ: ${c.label}`);
-    if (!v) (c.fail === 'HOLD' ? holds : stricts).push(c);
+    if (!v) (c.fail === 'HOLD' ? holds : c.fail === 'DOCS' ? docs : stricts).push(c);
   }
-  return { hold: holds.length > 0, strict: stricts.length > 0,
-    reason: holds.length ? 'ใบตรวจตู้ไม่ผ่าน: ' + holds.map((c) => `${c.key} (${c.ref})`).join(', ') : null,
-    strictReason: stricts.length ? 'ใบตรวจตู้ไม่ผ่าน → ตรวจแบบเข้มงวด: ' + stricts.map((c) => c.key).join(', ') : null };
+  const reasons = [];
+  if (holds.length) reasons.push('ใบตรวจตู้ไม่ผ่าน: ' + holds.map((c) => `${c.label} (${c.ref})`).join(', '));
+  if (docs.length) reasons.push('Hold รอเอกสาร: ' + docs.map((c) => c.label).join(', '));
+  const shelfOk = shelf && typeof shelf === 'object' ? shelf.ok : shelf;
+  if (shelfOk !== true && shelfOk !== false) throw new Error('กรุณาตรวจอายุคงเหลือ (ใส่ MFD และ BBF หรือเลือกผลเอง)');
+  if (!shelfOk) reasons.push(typeof shelf === 'object' ? `อายุคงเหลือ ${shelf.leftDays} วัน ต่ำกว่าเกณฑ์ ${shelf.minDays} วัน (OPRP-2) รอ Head of Technical ตัดสิน` : 'อายุคงเหลือต่ำกว่าเกณฑ์ (OPRP-2) รอ Head of Technical ตัดสิน');
+  return { hold: reasons.length > 0, strict: stricts.length > 0, reason: reasons.join(' · ') || null,
+    strictReason: stricts.length ? 'สภาพภายในตู้ไม่ปกติ → ตรวจแบบเข้มงวด: ' + stricts.map((c) => c.label).join(', ') : null };
 }
+
+/** Strict (tightened) sorting applies to PC from Major and to PC decided from Hold; PC from Minor only = normal sorting (SOP-VPR-WH-01 ข้อ 4). */
+export function pcNeedsStrict(over) { return over.some((k) => k === 'uMa' || k === 'oMa'); }
 
 /**
  * New lot fields after a pallet save. prevPallets = before this save, pallets = after.
@@ -233,8 +276,9 @@ export function lotAfterPalletSave(lot, prevPallets, pallets) {
     }
   } else if (ev.complete && lot.status !== 'hold' && lot.hold_decision !== 'PC') {
     patch.lot_result = ev.result;
-    patch.result_reason = ev.result === 'PC' ? `ถึงค่า Re: ${ev.over.join(', ')}` : 'ทุกช่องต่ำกว่าค่า Re';
-    if (ev.result === 'PC') patch.strict_mode = 1;
+    patch.result_reason = ev.result === 'PC'
+      ? `ถึงค่า Re: ${ev.over.join(', ')} → ${pcNeedsStrict(ev.over) ? 'คัดแบบเข้มงวด (Major)' : 'คัดแบบปกติ เน้นตำหนิที่พบ (Minor)'}` : 'ทุกช่องต่ำกว่าค่า Re';
+    if (ev.result === 'PC' && pcNeedsStrict(ev.over)) patch.strict_mode = 1;
   }
   return { patch, ev };
 }
@@ -244,20 +288,66 @@ export function postSortCheckPass(counts, strict) {
   return C === 0 && Ma === 0 && Mi <= (strict ? 1 : 2);
 }
 
-/** Stacks that must be sampled after sorting. Normal: 1, 3, 5. Strict: every stack 1..highest. */
-export function requiredStacks(strict, checks, totalStacks) {
-  const maxRecorded = checks.reduce((m, c) => Math.max(m, c.stack_no), 0);
-  const top = Math.max(maxRecorded, Number(totalStacks) || 0);
-  if (strict) return Array.from({ length: Math.max(top, 1) }, (_, i) => i + 1);
-  const base = [1, 3, 5];
-  return totalStacks ? base.filter((s) => s <= totalStacks) : base;
+/**
+ * Post-sort checks for one pallet (WI-VPR-WH-02 3.1-3.2). 1 pallet = 5 stacks, 1 basket per stack.
+ * Normal: stacks 1, 3, 5 · strict: 1-5. First fail → re-sample the same stack. Second fail → re-sort
+ * (stack 1 → 1, stack 3 → 2 and 3, stack 5 → 4 and 5) and check each re-sorted stack. A fail after re-sorting →
+ * re-sort the whole pallet and check all 5 stacks. Each required stack's latest check must pass.
+ */
+const RESORT = { 1: [1], 2: [2], 3: [2, 3], 4: [4], 5: [4, 5] };
+export function palletStackStatus(strict, checks) {
+  const list = [...checks].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  const required = new Set(strict ? [1, 2, 3, 4, 5] : [1, 3, 5]);
+  const fails = {}; const notes = []; let whole = false;
+  for (const c of list) {
+    if (c.result === 'pass') continue;
+    const n = (fails[c.stack_no] = (fails[c.stack_no] || 0) + 1);
+    const resorted = Object.entries(fails).some(([s, k]) => k >= 2 && RESORT[s].includes(c.stack_no) && Number(s) !== c.stack_no);
+    if (n === 2) RESORT[c.stack_no].forEach((s) => required.add(s));
+    if (n >= 3 || resorted) whole = true;
+  }
+  if (whole) [1, 2, 3, 4, 5].forEach((s) => required.add(s));
+  const latest = latestPerStack(list);
+  const stacks = [...required].sort((a, b) => a - b).map((s) => {
+    const c = latest.get(s); const f = fails[s] || 0;
+    let todo = null;
+    if (!c) todo = 'ยังไม่ได้สุ่ม';
+    else if (c.result !== 'pass') todo = whole ? 'คัดใหม่ทั้งพาเลท แล้วสุ่มทุกตั้ง' : f === 1 ? 'สุ่มซ้ำตั้งเดิม 1 ตะกร้า' : `คัดใหม่ตั้ง ${RESORT[s].join(' และ ')} แล้วสุ่มตั้งละ 1 ตะกร้า`;
+    return { stack: s, last: c || null, fails: f, todo };
+  });
+  if (whole) notes.push('คัดใหม่แล้วยังไม่ผ่าน → คัดใหม่ทั้งพาเลท หัวหน้า QC สอบสวนสาเหตุ (พนักงาน แสง ความเร็ว) และอบรมซ้ำ');
+  return { stacks, whole, notes, done: stacks.every((x) => !x.todo) };
 }
-
-/** Latest result per stack replaces older ones. */
+/** Latest result per stack replaces older ones (within one pallet). */
 export function latestPerStack(checks) {
   const m = new Map();
   for (const c of [...checks].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) m.set(c.stack_no, c);
   return m;
+}
+/** Post-sort status per sorted pallet. Checks recorded before per-pallet sampling (no pallet_id) are history only. */
+export function postSortStatus(lot, pallets, sortRows, checks) {
+  const strict = !!lot.strict_mode;
+  return pallets.filter((p) => sortRows.some((r) => r.pallet_id === p.id)).map((p) => ({
+    pallet_id: p.id, pallet_no: p.pallet_no, ...palletStackStatus(strict, checks.filter((c) => c.pallet_id === p.id)),
+  }));
+}
+
+/** Rejected-pack destinations (FO-VPR-WH-02). Secondary market / donation only for Minor (appearance) defects. */
+export const DISPO = [['destroy', 'ทำลาย'], ['claim', 'คืน/เคลม'], ['secondary', 'ตลาดรอง'], ['donate', 'บริจาค']];
+export function rejectsByCode(sortRows) {
+  const m = {};
+  for (const r of sortRows) for (const x of parseFindings(r.reject_codes)) m[x.code] = (m[x.code] || 0) + x.qty;
+  return m;
+}
+export function dispositionError(sortRows, d) {
+  const total = sortRows.reduce((a, r) => a + r.packs_reject, 0);
+  const q = {}; for (const [k] of DISPO) { q[k] = Number(d?.[k] ?? 0); if (!Number.isInteger(q[k]) || q[k] < 0) return `จำนวน${DISPO.find((x) => x[0] === k)[1]}ต้องเป็นจำนวนเต็ม 0 ขึ้นไป`; }
+  const sum = DISPO.reduce((a, [k]) => a + q[k], 0);
+  if (sum !== total) return `รวมปลายทาง ${sum} ไม่เท่ากับยอดคัดออก ${total} (ผลต่างต้อง = 0)`;
+  const minor = Object.entries(rejectsByCode(sortRows)).filter(([c]) => DEFECT[c]?.sev === 'MINOR').reduce((a, [, n]) => a + n, 0);
+  if (q.secondary + q.donate > minor) return `ตลาดรอง/บริจาค ได้เฉพาะตำหนิ Minor ด้านรูปลักษณ์ (มี ${minor} ชิ้น)`;
+  if (q.secondary + q.donate > 0 && !String(d?.recipient || '').trim()) return 'ระบุผู้รับ (ตลาด/บริจาค)';
+  return null;
 }
 
 export function reconcile(lot, pallets, sortRows) {
@@ -292,15 +382,12 @@ export function releaseBlockers(lot, pallets, sortRows, checks) {
   if (lot.status === 'hold') b.push('ยัง Hold อยู่ รอ Head of Technical ตัดสิน');
   if (lot.lot_result === 'PC' && !lot.result_signed_by) b.push('PC ยังไม่ลงนาม');
   if (!sortRows.length) b.push('ยังไม่มีการคัด');
-  const latest = latestPerStack(checks);
-  const strict = !!lot.strict_mode;
-  for (const s of requiredStacks(strict, checks, lot.total_stacks)) {
-    const c = latest.get(s);
-    if (!c) b.push(`ตั้งที่ ${s} ยังไม่ได้สุ่มหลังคัด`);
-    else if (c.result !== 'pass') b.push(`ตั้งที่ ${s} สุ่มหลังคัดไม่ผ่าน (ต้องคัดใหม่แล้วสุ่มซ้ำ)`);
+  for (const p of postSortStatus(lot, pallets, sortRows, checks)) {
+    for (const x of p.stacks) if (x.todo) b.push(`พาเลท ${p.pallet_no} ตั้งที่ ${x.stack}: ${x.todo}`);
   }
-  const sorters = new Set(sortRows.map((r) => r.sorted_by));
-  if (checks.some((c) => sorters.has(c.checked_by))) b.push('ผู้สุ่มหลังคัดเป็นคนเดียวกับผู้คัด');
+  for (const c of checks.filter((x) => x.pallet_id)) {
+    if (sortRows.some((r) => r.pallet_id === c.pallet_id && r.sorted_by === c.checked_by)) { b.push('ผู้สุ่มหลังคัดเป็นคนเดียวกับผู้คัดพาเลทนั้น'); break; }
+  }
   const r = reconcile(lot, pallets, sortRows);
   if (r.diff !== 0) b.push(`ผลต่างกระทบยอด = ${r.diff} (ต้องเท่ากับ 0)`);
   return b;
@@ -314,8 +401,10 @@ export function palletSaveError(lot, pallet) {
   return null;
 }
 
-/** The post-sort sampler must not be anyone who sorted this lot. */
-export function postSortCheckError(userId, sortRows) {
-  if (sortRows.some((r) => r.sorted_by === userId)) return { status: 403, message: 'ผู้สุ่มตรวจหลังคัดต้องไม่ใช่ผู้คัดใน Lot นี้ (SOP-VPR-WH-01)' };
+/** The post-sort sampler must not be anyone who sorted that pallet (WI-VPR-WH-02 3.1). */
+export function postSortCheckError(userId, sortRows, palletId) {
+  if (sortRows.some((r) => r.sorted_by === userId && (palletId == null || r.pallet_id === palletId))) {
+    return { status: 403, message: 'ผู้สุ่มตรวจหลังคัดต้องเป็น QC ที่ไม่ได้คัดพาเลทนั้น (WI-VPR-WH-02)' };
+  }
   return null;
 }

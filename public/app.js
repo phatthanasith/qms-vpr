@@ -31,12 +31,12 @@ function badge(status) {
     PASS: 'green', RELEASED: 'green', EFFECTIVE: 'green', CLOSED: 'green', APPROVED: 'green', C: 'green', REPORTED: 'green', RESPONDED: 'green',
     FAIL: 'red', HOLD: 'red', CRITICAL: 'red', REJECTED: 'red', OPEN: 'amber', MAJOR: 'red', N: 'red', SAFETY: 'red', OBSOLETE: 'red',
     QUARANTINE: 'amber', SUBMITTED: 'amber', REVIEWED: 'blue', DECIDED: 'blue', VERIFYING: 'blue', IN_PROGRESS: 'blue', MINOR: 'amber', P: 'amber',
-    DISPATCHED: 'blue', DRAFT: 'amber', SUSPENDED: 'red', CONDITIONAL: 'amber', INVESTIGATING: 'blue',
+    DISPATCHED: 'blue', DRAFT: 'amber', SUSPENDED: 'red', SUSPEND: 'red', CONDITIONAL: 'amber', INVESTIGATING: 'blue',
   };
   const th = { PASS: 'ผ่าน', FAIL: 'ไม่ผ่าน', HOLD: 'Hold', RELEASED: 'ปล่อยแล้ว', QUARANTINE: 'รอตรวจ/คัด', DISPATCHED: 'จ่ายแล้ว', REJECTED: 'คัดออก/ทำลาย',
     OPEN: 'เปิด', CLOSED: 'ปิด', DECIDED: 'ตัดสินแล้ว', EFFECTIVE: 'ใช้งาน', OBSOLETE: 'ยกเลิก', DRAFT: 'ร่าง', SUBMITTED: 'รอทบทวน', REVIEWED: 'รออนุมัติ',
     APPROVED: 'อนุมัติแล้ว รอประกาศใช้', SAFETY: 'ความปลอดภัย', QUALITY: 'คุณภาพ', VERIFYING: 'ทวนสอบประสิทธิผล', IN_PROGRESS: 'ดำเนินการ',
-    RESPONDED: 'ตอบลูกค้าแล้ว', INVESTIGATING: 'สอบสวน', REPORTED: 'ออกรายงานแล้ว' };
+    RESPONDED: 'ตอบลูกค้าแล้ว', SUSPEND: 'ระงับ', SUSPENDED: 'ระงับ', INVESTIGATING: 'สอบสวน', REPORTED: 'ออกรายงานแล้ว' };
   return `<span class="badge b-${map[status] || 'x'}">${esc(th[status] || status)}</span>`;
 }
 const yn = (v) => (v ? '<span class="badge b-green">ผ่าน</span>' : '<span class="badge b-red">ไม่ผ่าน</span>');

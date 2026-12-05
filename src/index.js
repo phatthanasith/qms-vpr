@@ -7,8 +7,9 @@ import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
-import { registerFg, FG_MIGRATION } from './fg.js';
+import { registerFg, FG_MIGRATION, FG_V5 } from './fg.js';
 import { migrateV4, applyMasterList } from './docmap.js';
+import { migrateV5 } from './rev00.js';
 
 const app = new Hono();
 
@@ -162,6 +163,8 @@ const MIGRATIONS = [
   } },
   // v4 = document codes per the revised Document Master List (receiving/sorting -> WH, QA forms renumbered)
   { v: 4, apply: migrateV4 },
+  // v5 = forms aligned with the Rev.00 controlled SOP/WI set (FG part A, per-pallet post-sort checks, reject destinations, PRP items)
+  { v: 5, apply: migrateV5 },
 ];
 let schemaReady = false;
 async function migrate(db) {

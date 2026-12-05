@@ -86,7 +86,9 @@ test('5. Lot 3,840 packs: opened m3 in 2 packs → PC; no sorting until the QC l
   const lot = lotOf(80, 48, 40);
   const { patch } = R.lotAfterPalletSave(lot, pallets, inspectAll(pallets));
   assert.equal(patch.lot_result, 'PC');
-  assert.equal(patch.strict_mode, 1);
+  assert.equal(patch.strict_mode, undefined, 'PC from Minor only → normal sorting (SOP-VPR-WH-01 ข้อ 4)');
+  const ma = R.lotAfterPalletSave(lot, pallets, inspectAll(inspect(pallets, 2, [{ code: 'M1', qty: 1, mode: 'opened' }])));
+  assert.equal(ma.patch.strict_mode, 1, 'PC from Major → strict sorting');
   const pcLot = { ...lot, ...patch, result_signed_by: null };
   assert.ok(R.sortStartBlockers(pcLot, inspectAll(pallets)).some((x) => /ลงนาม/.test(x)));
   assert.equal(R.canSign('QC'), false, 'QC signing PC → 403');
@@ -94,13 +96,14 @@ test('5. Lot 3,840 packs: opened m3 in 2 packs → PC; no sorting until the QC l
   assert.deepEqual(R.sortStartBlockers({ ...pcLot, result_signed_by: 7 }, inspectAll(pallets)), []);
 });
 
-test('6. A sorter may not do the post-sort check in the same lot', () => {
-  const rows = [{ sorted_by: 21, packs_in: 100, packs_pass: 100, packs_reject: 0 }];
-  assert.equal(R.postSortCheckError(21, rows).status, 403);
-  assert.equal(R.postSortCheckError(22, rows), null);
-  assert.ok(R.releaseBlockers({ status: 'sorting', total_cartons: 1, packs_per_carton: 100, lot_result: 'P' }, [{ state: 'inspected', plan_opened: 0 }], rows,
-    [{ id: 1, stack_no: 1, result: 'pass', checked_by: 21 }, { id: 2, stack_no: 3, result: 'pass', checked_by: 21 }, { id: 3, stack_no: 5, result: 'pass', checked_by: 21 }])
-    .includes('ผู้สุ่มหลังคัดเป็นคนเดียวกับผู้คัด'));
+test('6. A sorter may not do the post-sort check of the pallet they sorted', () => {
+  const rows = [{ pallet_id: 1, sorted_by: 21, packs_in: 100, packs_pass: 100, packs_reject: 0 }];
+  assert.equal(R.postSortCheckError(21, rows, 1).status, 403);
+  assert.equal(R.postSortCheckError(22, rows, 1), null);
+  assert.equal(R.postSortCheckError(21, rows, 2), null, 'may check a pallet sorted by someone else');
+  assert.ok(R.releaseBlockers({ status: 'sorting', total_cartons: 1, packs_per_carton: 100, lot_result: 'P' }, [{ id: 1, pallet_no: 1, state: 'inspected', plan_opened: 0 }], rows,
+    [1, 3, 5].map((s, i) => ({ id: i + 1, pallet_id: 1, stack_no: s, result: 'pass', checked_by: 21 })))
+    .includes('ผู้สุ่มหลังคัดเป็นคนเดียวกับผู้คัดพาเลทนั้น'));
 });
 
 test('7. Example lot 1 sorted in full: pass + reject + 13 = 9,600 → diff 0 → QC lead may release, QC may not', () => {
@@ -115,7 +118,9 @@ test('7. Example lot 1 sorted in full: pass + reject + 13 = 9,600 → diff 0 →
   assert.equal(rec.sample, 13);
   assert.equal(rec.pass + rec.reject + rec.sample, 9600);
   assert.equal(rec.diff, 0);
-  const checks = [1, 3, 5].map((s, i) => ({ id: i + 1, stack_no: s, result: R.postSortCheckPass({ critical: 0, major: 0, minor: 2 }, false) ? 'pass' : 'fail', checked_by: 22 }));
+  const ok = R.postSortCheckPass({ critical: 0, major: 0, minor: 2 }, false) ? 'pass' : 'fail';
+  const checks = pallets.flatMap((p, j) => [1, 3, 5].map((s, i) => ({ id: j * 10 + i + 1, pallet_id: p.id, stack_no: s, result: ok, checked_by: 22 })));
+  assert.ok(R.releaseBlockers(lot, pallets, rows, checks.slice(3)).some((x) => /พาเลท 1 ตั้งที่ 1/.test(x)), 'every pallet needs stacks 1/3/5');
   assert.deepEqual(R.releaseBlockers(lot, pallets, rows, checks), []);
   assert.equal(R.canSign('QCH'), true);
   assert.equal(R.canSign('QC'), false);
@@ -148,9 +153,37 @@ test('extra: findings validated against the plan and the defect card; post-sort 
   assert.throws(() => R.validateFindings({ plan_unopened: 2, plan_opened: 1 }, [{ code: 'M1', qty: 3, mode: 'unopened' }]), /เกิน/);
   assert.equal(R.postSortCheckPass({ critical: 0, major: 0, minor: 2 }, true), false);
   assert.equal(R.postSortCheckPass({ critical: 0, major: 0, minor: 1 }, true), true);
-  assert.deepEqual(R.requiredStacks(true, [{ stack_no: 4 }], null), [1, 2, 3, 4]);
-  assert.deepEqual(R.requiredStacks(false, [], null), [1, 3, 5]);
-  const o = R.containerOutcome({ seal: true, clean: false, pest: true, odor: true, docs: true, label: true, shelf: true, cartons: true });
-  assert.equal(o.hold, false); assert.equal(o.strict, true);
-  assert.equal(R.containerOutcome({ seal: false, clean: true, pest: true, odor: true, docs: true, label: true, shelf: true, cartons: true }).hold, true);
+});
+
+test('Rev.00: WI-VPR-WH-02 3.2 re-sample / re-sort per pallet', () => {
+  const st = (list) => R.palletStackStatus(false, list.map(([stack_no, result], i) => ({ id: i + 1, stack_no, result })));
+  assert.deepEqual(st([]).stacks.map((x) => x.stack), [1, 3, 5]);
+  assert.deepEqual(R.palletStackStatus(true, []).stacks.map((x) => x.stack), [1, 2, 3, 4, 5]);
+  assert.match(st([[3, 'fail']]).stacks.find((x) => x.stack === 3).todo, /สุ่มซ้ำ/);
+  const twice = st([[1, 'pass'], [3, 'fail'], [3, 'fail'], [5, 'pass']]);
+  assert.deepEqual(twice.stacks.map((x) => x.stack), [1, 2, 3, 5], 'stack 3 failed twice → re-sort 2 and 3');
+  assert.equal(twice.done, false);
+  assert.equal(st([[1, 'pass'], [3, 'fail'], [3, 'fail'], [2, 'pass'], [3, 'pass'], [5, 'pass']]).done, true);
+  const whole = st([[5, 'fail'], [5, 'fail'], [4, 'fail']]);
+  assert.equal(whole.whole, true); assert.deepEqual(whole.stacks.map((x) => x.stack), [1, 2, 3, 4, 5]);
+});
+
+test('Rev.00: FO-VPR-WH-01 part A outcome, remaining life 2/3 and reject destinations', () => {
+  const ok = Object.fromEntries(R.CONTAINER_CHECKS.map((c) => [c.key, true]));
+  assert.deepEqual(R.containerOutcome(ok, true), { hold: false, strict: false, reason: null, strictReason: null });
+  assert.equal(R.containerOutcome({ ...ok, coa: 'na' }, true).hold, false, 'COA may be not required');
+  assert.equal(R.containerOutcome({ ...ok, dry: false }, true).strict, true);
+  assert.match(R.containerOutcome({ ...ok, docs: false }, true).reason, /รอเอกสาร/);
+  assert.equal(R.containerOutcome({ ...ok, allergen: false }, true).hold, true);
+  assert.throws(() => R.containerOutcome({ ...ok, tamper: undefined }, true), /ครบทุกข้อ/);
+  // paper example: 4-month shelf life, 77 days left < 2/3 (82 days) → Hold; 6-month item with 153 days → pass
+  const a = R.remainingLife('2026-10-23', '2027-02-23', '2026-12-08');
+  assert.equal(a.leftDays, 77); assert.equal(a.minDays, 82); assert.equal(a.ok, false);
+  assert.match(R.containerOutcome(ok, a).reason, /77 วัน/);
+  assert.equal(R.remainingLife('2026-11-10', '2027-05-10', '2026-12-08').ok, true);
+  const rows = [{ packs_reject: 10, reject_codes: JSON.stringify([{ code: 'M1', qty: 6 }, { code: 'm3', qty: 4 }]) }];
+  assert.equal(R.dispositionError(rows, { destroy: 6, claim: 0, secondary: 4, donate: 0, recipient: 'ร้าน ABC' }), null);
+  assert.match(R.dispositionError(rows, { destroy: 6, claim: 0, secondary: 0, donate: 0 }), /ผลต่าง/);
+  assert.match(R.dispositionError(rows, { destroy: 4, claim: 0, secondary: 6, donate: 0, recipient: 'x' }), /Minor/);
+  assert.match(R.dispositionError(rows, { destroy: 6, claim: 0, secondary: 4, donate: 0 }), /ผู้รับ/);
 });
