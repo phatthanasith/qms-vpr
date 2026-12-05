@@ -279,7 +279,13 @@ export function registerPhase2(app, h) {
     const bad = await one(db, `SELECT COUNT(DISTINCT p.lot_id) failed, SUM(i.critical) crit FROM pallet_inspections i JOIN pallets p ON p.id = i.pallet_id
       JOIN containers k ON k.id = p.container_id WHERE k.supplier_id = ? AND i.created_at >= ? AND i.created_at < ? AND i.result = 'FAIL'`, supplierId, from, to);
     const cmp = await one(db, `SELECT COUNT(*) n FROM complaints m JOIN skus s ON s.id = m.sku_id WHERE s.supplier_id = ? AND m.created_at >= ? AND m.created_at < ?`, supplierId, from, to);
-    return { lots_total: lots?.n || 0, lots_failed: bad?.failed || 0, criticals: bad?.crit || 0, complaints: cmp?.n || 0 };
+    // FG module lots (FO-VPR-WH-01/02, SOP-VPR-QA-05 ข้อ 3): matched by supplier code or name; not passed = PC/H/R, Critical = went to Hold
+    const fg = await one(db, `SELECT COUNT(*) n, SUM(l.lot_result IN ('PC','H','R')) failed,
+      SUM(l.lot_result IN ('H','R') OR l.hold_decision IS NOT NULL) crit FROM fg_lots l JOIN suppliers s ON s.id = ?
+      WHERE (UPPER(TRIM(l.supplier)) = UPPER(s.code) OR UPPER(TRIM(l.supplier)) = UPPER(TRIM(s.name))) AND l.lot_result IS NOT NULL
+      AND l.created_at >= ? AND l.created_at < ?`, supplierId, from, to).catch(() => null);
+    return { lots_total: (lots?.n || 0) + (fg?.n || 0), lots_failed: (bad?.failed || 0) + (fg?.failed || 0),
+      criticals: (bad?.crit || 0) + (fg?.crit || 0), complaints: cmp?.n || 0 };
   }
   // weights: lot acceptance 40, critical defects 20, complaints 10, documents on time 15, SCAR response 15 -> pass >= 80
   function scoreOf(a, docs, scar) {
@@ -309,9 +315,14 @@ export function registerPhase2(app, h) {
     const a = await autoScore(c.env.DB, sid, period);
     const score = scoreOf(a, docs, scar);
     const old = await one(c.env.DB, 'SELECT * FROM supplier_scorecards WHERE supplier_id = ? AND period = ?', sid, period);
-    const vals = { ...a, docs_ontime_pct: docs, scar_response_pct: scar, score, result: score >= 80 ? 'PASS' : 'FAIL', remarks: b.remarks || null };
+    // SOP-VPR-QA-05 ข้อ 3: < 80 % = SCAR + strict sampling · < 60 % two months running = suspend
+    const prevPeriod = addMonths(`${period}-01`, -1).slice(0, 7);
+    const prev = await one(c.env.DB, 'SELECT score FROM supplier_scorecards WHERE supplier_id = ? AND period = ?', sid, prevPeriod);
+    const suspend = score < 60 && prev && prev.score < 60;
+    const vals = { ...a, docs_ontime_pct: docs, scar_response_pct: scar, score, result: suspend ? 'SUSPEND' : score >= 80 ? 'PASS' : 'FAIL', remarks: b.remarks || null };
     const row = old ? await update(c, 'supplier_scorecards', old.id, vals, b.reason || 'คำนวณคะแนนใหม่')
       : await insert(c, 'supplier_scorecards', { supplier_id: sid, period, ...vals });
+    if (suspend) await update(c, 'suppliers', sid, { asl_status: 'SUSPENDED' }, `Scorecard ต่ำกว่า 60% 2 เดือนติด (${prevPeriod} ${prev.score}%, ${period} ${score}%) → ระงับ (SOP-VPR-QA-05)`);
     return c.json(row);
   });
 
