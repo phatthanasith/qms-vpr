@@ -7,6 +7,7 @@ import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
+import { registerFg, FG_MIGRATION } from './fg.js';
 
 const app = new Hono();
 
@@ -145,6 +146,12 @@ app.onError((err, c) => {
 const MIGRATIONS = [
   { v: 1, apply: (db) => runSql(db, SCHEMA) },
   { v: 2, apply: async (db) => { for (let i = 0; i < PHASE2.length; i += 50) await db.batch(PHASE2.slice(i, i + 50).map((x) => db.prepare(x))); } },
+  // v3 = FG import receiving / sampling / sorting (fg_* tables), user e-mail, self-registration, password reset
+  { v: 3, apply: async (db) => {
+    for (const sql of FG_MIGRATION) {
+      try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+    }
+  } },
 ];
 let schemaReady = false;
 async function migrate(db) {
@@ -190,8 +197,11 @@ app.post('/api/setup', async (c) => {
 });
 app.post('/api/login', async (c) => {
   const b = await c.req.json();
-  const u = await one(c.env.DB, 'SELECT * FROM users WHERE username = ? AND active = 1', String(b.username || '').toLowerCase());
-  if (!u || !(await checkPassword(u, b.password))) fail(401, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+  const login = String(b.username || b.email || '').trim().toLowerCase();
+  const u = await one(c.env.DB, 'SELECT * FROM users WHERE username = ? OR email = ? ORDER BY active DESC', login, login);
+  if (!u || !(await checkPassword(u, b.password))) fail(401, 'ชื่อผู้ใช้/อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+  if (u.approved === 0) fail(403, 'บัญชีอยู่ในสถานะ "รออนุมัติ" จาก Head of Technical');
+  if (!u.active) fail(403, 'บัญชีถูกระงับ ติดต่อ Head of Technical');
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const exp = new Date(Date.now() + 12 * 3600 * 1000).toISOString();
   await run(c.env.DB, 'INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?,?)', token, u.id, exp);
@@ -201,7 +211,7 @@ app.post('/api/login', async (c) => {
   return c.json({ ok: true });
 });
 app.use('/api/*', async (c, next) => {
-  const open = ['/api/setup-status', '/api/setup', '/api/login'];
+  const open = ['/api/setup-status', '/api/setup', '/api/login', '/api/register', '/api/forgot', '/api/reset'];
   if (open.includes(c.req.path)) return next();
   const token = getCookie(c, 'sid');
   const u = token && await one(c.env.DB, `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
@@ -219,11 +229,11 @@ app.post('/api/logout', async (c) => {
 app.get('/api/me', (c) => {
   const u = c.get('user');
   const perms = Object.keys(CAN).filter((k) => CAN[k].includes(u.role));
-  return c.json({ id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], perms, roles: ROLES });
+  return c.json({ id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, roleName: ROLES[u.role], perms, roles: ROLES });
 });
 
 // ---------- users ----------
-app.get('/api/users', async (c) => c.json(await all(c.env.DB, 'SELECT id, username, name, role, active, created_at FROM users ORDER BY id')));
+app.get('/api/users', async (c) => c.json(await all(c.env.DB, 'SELECT id, username, email, name, role, active, approved, created_at FROM users ORDER BY approved, id')));
 app.post('/api/users', async (c) => {
   need(c, 'admin');
   const b = await c.req.json();
@@ -245,7 +255,19 @@ app.put('/api/users/:id', async (c) => {
   const patch = {};
   if (!self && b.role !== undefined) { if (!ROLES[b.role]) fail(400, 'ตำแหน่งไม่ถูกต้อง'); patch.role = b.role; }
   if (!self && b.active !== undefined) patch.active = bool(b.active);
+  if (!self && (patch.role !== undefined || patch.active !== undefined)) {
+    const owner = (await setting(c.env.DB, 'owner_email', '')).toLowerCase();
+    const t = await one(c.env.DB, 'SELECT email, username FROM users WHERE id = ?', id);
+    if (owner && t && [t.email, t.username].includes(owner) && (patch.active === 0 || (patch.role && patch.role !== 'HOT')))
+      fail(400, 'บัญชีเจ้าของระบบ (Head of Technical) ลดสิทธิ์หรือระงับไม่ได้');
+  }
   if (b.name) patch.name = b.name;
+  if (b.email !== undefined) {
+    const email = String(b.email || '').trim().toLowerCase() || null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'อีเมลไม่ถูกต้อง');
+    if (email && await one(c.env.DB, 'SELECT id FROM users WHERE (email = ? OR username = ?) AND id != ?', email, email, id)) fail(400, 'อีเมลนี้มีผู้ใช้แล้ว');
+    patch.email = email;
+  }
   if (b.new_password) {
     if (b.new_password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
     const { hash, salt } = await hashPassword(b.new_password); patch.pw_hash = hash; patch.salt = salt;
@@ -893,6 +915,7 @@ app.get('/api/dashboard', async (c) => {
 });
 
 registerPhase2(app, { CAN, ROLES, all, one, run, fail, today, nowIso, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr, openNcr });
+registerFg(app, { CAN, ROLES, all, one, run, fail, nowIso, audit, need, esign, intOr, reqStr, hashPassword, nextNo });
 
 app.all('/api/*', (c) => c.json({ error: 'ไม่พบ API' }, 404));
 
