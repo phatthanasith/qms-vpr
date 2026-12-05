@@ -1,0 +1,15 @@
+{
+  "name": "VPR ตรวจรับ & คัด FG นำเข้า",
+  "short_name": "ตรวจ FG",
+  "description": "ตรวจรับตู้ สุ่มพาเลท คัด 100% และปล่อย Lot (FO-VPR-WH-01/02) · ใช้บัญชีเดียวกับระบบ QMS-VPR",
+  "lang": "th",
+  "start_url": "/fg/#/fg",
+  "scope": "/fg/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1F2A44",
+  "icons": [
+    { "src": "/fg/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/fg/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
