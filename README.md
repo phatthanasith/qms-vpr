@@ -20,14 +20,14 @@ Web application สำหรับ บริษัท แวลู่พลั�
 | Audit trail / E-signature | ISO 22000 7.5.3 | บันทึกทุกการเปลี่ยนแปลง ไม่มีการลบ, ลงนามด้วยรหัสผ่าน |
 
 ## Deploy (Cloudflare Workers Builds)
-ฐานข้อมูล D1 `qms-vpr-db` (APAC) สร้างและลง schema ไว้แล้ว — binding อยู่ใน `wrangler.toml`
 โปรเจกต์ใน Cloudflare ที่เชื่อม repo นี้ใช้ Deploy command `npx wrangler deploy` และจะ deploy เองทุกครั้งที่ push ขึ้น `main`
-URL: `https://qms-vpr.<subdomain>.workers.dev`
-(โฟลเดอร์ `functions/` ใช้เฉพาะกรณีย้ายไป Cloudflare Pages)
+- ฐานข้อมูล D1 ชื่อ `qms-vpr-db` ถูกสร้างอัตโนมัติในบัญชี Cloudflare ตอน deploy ครั้งแรก (wrangler automatic provisioning)
+- ตารางทั้งหมดถูกสร้างอัตโนมัติเมื่อเปิดเว็บครั้งแรก (schema ใน `migrations/0001_schema.sql`)
+- URL: `https://qms-vpr.<subdomain>.workers.dev`
 
 เปิดเว็บครั้งแรก → สร้างบัญชีผู้ดูแล (Head of Technical) → ระบบโหลดทะเบียนเอกสาร Gap Checklist และข้อมูลตัวอย่าง (DEMO) ให้อัตโนมัติ
 
 ## พัฒนาในเครื่อง
 ```
-npm install && npm run db:local && npm run dev
+npm install && npm run dev
 ```

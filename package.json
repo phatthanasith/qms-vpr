@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler d1 migrations apply qms-vpr-db --remote && wrangler deploy",
-    "db:local": "wrangler d1 migrations apply qms-vpr-db --local"
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "hono": "^4.13.0"

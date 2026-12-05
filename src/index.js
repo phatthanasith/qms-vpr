@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import SEED_DOCUMENTS from './seed/documents.js';
 import SEED_DEMO from './seed/demo_master.js';
+import SCHEMA from './seed/schema.js';
 
 const app = new Hono();
 
@@ -127,6 +128,17 @@ app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
   console.error(err);
   return c.json({ error: 'เกิดข้อผิดพลาดในระบบ: ' + err.message }, 500);
+});
+
+// ---------- self-initialising database (D1 is auto-provisioned by `wrangler deploy`) ----------
+let schemaReady = false;
+app.use('/api/*', async (c, next) => {
+  if (!schemaReady) {
+    const t = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").first();
+    if (!t) await runSql(c.env.DB, SCHEMA);
+    schemaReady = true;
+  }
+  return next();
 });
 
 // ---------- auth ----------

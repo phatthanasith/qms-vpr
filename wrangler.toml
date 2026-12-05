@@ -13,8 +13,6 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "qms-vpr-db"
-database_id = "66610c2d-b1a3-48c4-89ec-9ddea481a37f"
-migrations_dir = "migrations"
 
 [observability]
 enabled = true
