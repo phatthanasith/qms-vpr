@@ -83,6 +83,7 @@ function tableHtml(cols, rows) {
   return `<table><thead><tr>${cols.map((c) => `<th>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${
     rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r) ?? ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">ไม่มีข้อมูล</td></tr>`}</tbody></table>`;
 }
+const ph = (entity, id, n) => `<button type="button" class="sm sec" data-photo="${entity}:${id}" title="รูปถ่าย/ไฟล์แนบ">📷${n ? ' ' + n : ''}</button>`;
 const tbl = (cols, rows) => `<div class="tbl">${tableHtml(cols, rows)}</div>`;
 
 // ---------- layout ----------
@@ -137,8 +138,8 @@ PAGES['#/docs'] = async () => {
   const tab = sessionStorage.docTab || 'SOP';
   const [docs, dars] = await Promise.all([api('/documents'), api('/dars')]);
   const list = tab === 'DAR' ? [] : docs.filter((x) => (tab === 'ALL' ? true : tab === 'WI' ? ['WI', 'SD'].includes(x.doc_type) : x.doc_type === tab));
-  const tabs = [['QM', 'คู่มือ'], ['SOP', 'SOP'], ['WI', 'WI / SD'], ['FO', 'แบบฟอร์ม (71)'], ['ALL', 'Master List ทั้งหมd'], ['DAR', `คำขอ DAR (${dars.filter((x) => !['EFFECTIVE', 'REJECTED'].includes(x.status)).length})`]]
-    .map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${t.replace('ทั้งหมd', 'ทั้งหมด')}</button>`).join('');
+  const tabs = [['QM', 'คู่มือ'], ['SOP', 'SOP'], ['WI', 'WI / SD'], ['FO', 'แบบฟอร์ม (71)'], ['ALL', 'Master List ทั้งหมด'], ['DAR', `คำขอ DAR (${dars.filter((x) => !['EFFECTIVE', 'REJECTED'].includes(x.status)).length})`]]
+    .map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${t.replace('ทั้งหมด', 'ทั้งหมด')}</button>`).join('');
   let body;
   if (tab === 'DAR') {
     body = `${can('dar_request') ? `<div class="card"><h2 style="margin-top:0">ขอจัดทำ/แก้ไข/ยกเลิกเอกสาร (FO-VPR-QA-01)</h2><form class="f" id="darf">
@@ -194,7 +195,7 @@ PAGES['#/receiving'] = async () => {
   if (sel) {
     const pallets = await api(`/pallets?container_id=${sel.id}`);
     detail = `<div class="card"><div class="row space"><h2 style="margin:0">ตู้ ${esc(sel.container_no)} · ${esc(sel.no)} ${badge(sel.result)}</h2>
-      <div class="row noprint"><button class="sec" id="prtc">พิมพ์ FO-VPR-QC-01</button><button class="sec" id="closec">ปิด</button></div></div>
+      <div class="row noprint">${ph('container', sel.id)} <button class="sec" id="prtc">พิมพ์ FO-VPR-QC-01</button><button class="sec" id="closec">ปิด</button></div></div>
       <p class="muted">ซีล ${esc(sel.seal_no)} · ผู้ผลิต ${esc(sel.supplier_name)} · PO ${esc(sel.po_no || '-')} · ตรวจพาเลทแล้ว ${sel.inspected_count}/${sel.pallet_count}</p>
       ${can('receive') ? `<h2>เพิ่มพาเลท (ออกเลขพาเลทอัตโนมัติ)</h2><form class="f" id="palf"><input type="hidden" name="container_id" value="${sel.id}">
         <label>สินค้า (SKU)<select name="sku_id" required><option value="">— เลือก —</option>${opt(MASTER.skus.filter((s) => s.supplier_id === sel.supplier_id || true), 'id', (s) => `${s.code} ${s.name}`)}</select></label>
@@ -204,7 +205,7 @@ PAGES['#/receiving'] = async () => {
       <h2>พาเลท — สุ่มตรวจทุกพาเลท (OPRP-1 ฉลาก/สารก่อภูมิแพ้ · OPRP-2 อายุคงเหลือ)</h2>
       ${tbl([['พาเลท', (r) => `<b>${esc(r.pallet_no)}</b>`], ['สินค้า', (r) => `${esc(r.sku_code)} ${esc(r.sku_name)}`], ['Lot / หมดอายุ', (r) => `${esc(r.lot_no)}<br><span class="muted">${fmtDate(r.exp_date)}</span>`],
         ['จำนวน', (r) => esc(r.qty_received)], ['ผลตรวจ', (r) => (r.insp_result ? badge(r.insp_result) : '<span class="muted">ยังไม่ตรวจ</span>')], ['สถานะ', (r) => badge(r.status)],
-        ['', (r) => (r.status === 'QUARANTINE' && !r.insp_result && can('receive') ? `<button class="sm" data-insp="${r.id}">สุ่มตรวจ</button>` : '') + ` <button class="sm sec" data-label="${r.id}">ป้าย</button>`]], pallets)}</div>`;
+        ['', (r) => (r.status === 'QUARANTINE' && !r.insp_result && can('receive') ? `<button class="sm" data-insp="${r.id}">สุ่มตรวจ</button>` : '') + ` <button class="sm sec" data-label="${r.id}">ป้าย</button> ${ph('pallet_inspection', r.id)}`]], pallets)}</div>`;
     PAGES['#/receiving'].pallets = pallets; PAGES['#/receiving'].sel = sel;
   }
   return `<h1>ตรวจรับตู้และพาเลท</h1><div class="sub">SOP-VPR-QC-01 · WI-VPR-QC-01 · FO-VPR-QC-01 (ส่วน ก ใบตรวจตู้ / ส่วน ข ใบสุ่มรายพาเลท) · ไม่ผ่าน OPRP หรือพบ Critical → Hold + NCR อัตโนมัติ</div>
@@ -323,7 +324,7 @@ PAGES['#/ncr'] = async () => {
       ['การตัดสิน', (r) => (r.decision ? `<b>${dec[r.decision]}</b><br>${esc(r.decision_reason)}<br><span class="muted">${esc(r.decided_name)} ${fmtDT(r.decided_at)}</span>` : '')],
       ['สถานะ', (r) => `${badge(r.status)}<br>${r.pallet_status ? badge(r.pallet_status) : ''}`],
       ['', (r) => (r.status === 'OPEN' && can('ncr_decide') ? `<button class="sm" data-dec="${r.id}">ตัดสิน</button>` : '') + (r.status === 'DECIDED' && can('ncr_decide') ? `<button class="sm" data-close="${r.id}">ปิด NCR</button>` : '')
-        + (!r.capa_id && can('capa') ? ` <button class="sm sec" data-capa="${r.id}">เปิด CAR</button>` : '')]], rows)}`;
+        + (!r.capa_id && can('capa') ? ` <button class="sm sec" data-capa="${r.id}">เปิด CAR</button>` : '') + ' ' + ph('ncr', r.id)]], rows)}`;
 };
 PAGES['#/ncr'].bind = (root) => {
   const f = $('#ncrf', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/ncrs', { body: formData(f) }), 'Hold และเปิด NCR แล้ว'); };
@@ -465,7 +466,7 @@ PAGES['#/complaints'] = async () => {
     ${tbl([['เลขที่', (r) => `<b>${esc(r.no)}</b><br><span class="muted">${fmtDT(r.created_at)}</span>`], ['ลูกค้า', (r) => esc(r.customer_name)], ['สินค้า / Lot', (r) => `${esc(r.sku_code)} ${esc(r.sku_name)}<br>Lot ${esc(r.lot_no)}`],
       ['ประเภท', (r) => `${badge(r.category)}<br>${esc(r.complaint_type || '')}`], ['รายละเอียด', (r) => esc(r.description)],
       ['กำหนด', (r) => `ตอบรับ ${fmtDate(r.ack_due)} ${r.acked_at ? '✔' : ''}<br><span class="${!r.reported_at && r.report_due < today ? 'badge b-red' : ''}">รายงาน ${fmtDate(r.report_due)}</span> ${r.reported_at ? '✔' : ''}`],
-      ['สถานะ', (r) => `${badge(r.status)} ${r.capa_no ? `<br>${esc(r.capa_no)}` : ''}`], ['', (r) => (can('complaint') && r.status !== 'CLOSED' ? `<button class="sm" data-cmp="${r.id}">ดำเนินการ</button>` : '')]], rows)}`;
+      ['สถานะ', (r) => `${badge(r.status)} ${r.capa_no ? `<br>${esc(r.capa_no)}` : ''}`], ['', (r) => (can('complaint') && r.status !== 'CLOSED' ? `<button class="sm" data-cmp="${r.id}">ดำเนินการ</button> ` : '') + ph('complaint', r.id)]], rows)}`;
 };
 PAGES['#/complaints'].bind = (root) => {
   const f = $('#cmf', root); if (f) f.onsubmit = async (e) => { e.preventDefault(); const r = await act(() => api('/complaints', { body: formData(f) }), 'ลงทะเบียนแล้ว'); if (r?.category === 'SAFETY') toast(`${r.no} ด้านความปลอดภัย: แจ้ง Head of Technical ทันที และประเมิน Hold/เรียกคืนภายใน 24 ชม.`, true); };
@@ -505,7 +506,7 @@ PAGES['#/capa'] = async () => {
     ${tbl([['CAR', (r) => `<b>${esc(r.no)}</b><br><span class="muted">${esc(r.source)} ${esc(r.source_ref || '')}</span>`], ['ปัญหา', (r) => `${badge(r.severity)} ${esc(r.description)}`],
       ['สาเหตุราก / มาตรการ', (r) => `${esc(r.root_cause || '-')}<br><span class="muted">${esc(r.action_plan || '')}</span>`], ['ผู้รับผิดชอบ', (r) => esc(r.owner || '')],
       ['กำหนดเสร็จ', (r) => `<span class="${r.status !== 'CLOSED' && r.due_date < today ? 'badge b-red' : ''}">${fmtDate(r.due_date)}</span>`], ['สถานะ', (r) => badge(r.status)],
-      ['', (r) => (r.status !== 'CLOSED' && can('capa') ? `<button class="sm" data-cap="${r.id}">แก้ไข</button>` : '') + (r.status === 'VERIFYING' && can('capa_close') ? ` <button class="sm" data-cclose="${r.id}">ปิด CAR</button>` : '')]], rows)}`;
+      ['', (r) => (r.status !== 'CLOSED' && can('capa') ? `<button class="sm" data-cap="${r.id}">แก้ไข</button>` : '') + (r.status === 'VERIFYING' && can('capa_close') ? ` <button class="sm" data-cclose="${r.id}">ปิด CAR</button>` : '') + ' ' + ph('capa', r.id)]], rows)}`;
 };
 PAGES['#/capa'].bind = (root) => {
   const n = $('#newcapa', root); if (n) n.onclick = () => capaModal();
@@ -678,4 +679,4 @@ async function route() {
 const render = route;
 async function start() { try { ME = await api('/me'); } catch { ME = null; } route(); }
 window.addEventListener('hashchange', route);
-start();
+// start() is called at the end of app2.js once Phase 2 pages are registered

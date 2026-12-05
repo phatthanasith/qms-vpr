@@ -78,3 +78,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   main { padding: 14px; }
 }
 @media print { nav.side, .noprint, .menu-btn { display: none !important; } main { padding: 0; } .tbl { max-height: none; overflow: visible; } }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.thumb { border: 1px solid var(--line); border-radius: 8px; padding: 6px; font-size: 12px; }
+.thumb img { width: 100%; height: 120px; object-fit: cover; border-radius: 6px; display: block; }

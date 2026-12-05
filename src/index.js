@@ -5,6 +5,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import SEED_DOCUMENTS from './seed/documents.js';
 import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
+import PHASE2 from './seed/phase2.js';
+import { registerPhase2 } from './phase2.js';
 
 const app = new Hono();
 
@@ -35,6 +37,14 @@ const CAN = {
   audit: ['AUDITOR', 'HOT'],
   recall: ['HOT', 'TOP'],
   trace: ['HOT', 'QCH', 'QC', 'WH', 'RA', 'TOP', 'AUDITOR', 'EXT'],
+  attach: Object.keys(ROLES).filter((r) => r !== 'EXT'),
+  prp: ['QC', 'QCH', 'WH', 'HOT', 'STAFF', 'HR'],
+  prp_verify: ['QCH', 'HOT'],
+  training: ['HR', 'HOT', 'QCH'],
+  supplier: ['PU', 'HOT', 'QCH'],
+  supplier_approve: ['HOT'],
+  haccp: ['HOT', 'RA', 'NPD', 'QCH'],
+  threat: ['HOT', 'QCH', 'WH', 'PU', 'HR'],
 };
 
 // ---------- helpers ----------
@@ -130,14 +140,31 @@ app.onError((err, c) => {
   return c.json({ error: 'เกิดข้อผิดพลาดในระบบ: ' + err.message }, 500);
 });
 
-// ---------- self-initialising database (D1 is auto-provisioned by `wrangler deploy`) ----------
+// ---------- self-initialising, versioned database (D1 is auto-provisioned by `wrangler deploy`) ----------
+// v1 = Phase 1 schema, v2 = Phase 2 (attachments, PRP forms, training, supplier, HACCP, TACCP/VACCP).
+const MIGRATIONS = [
+  { v: 1, apply: (db) => runSql(db, SCHEMA) },
+  { v: 2, apply: async (db) => { for (let i = 0; i < PHASE2.length; i += 50) await db.batch(PHASE2.slice(i, i + 50).map((x) => db.prepare(x))); } },
+];
 let schemaReady = false;
-app.use('/api/*', async (c, next) => {
-  if (!schemaReady) {
-    const t = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").first();
-    if (!t) await runSql(c.env.DB, SCHEMA);
-    schemaReady = true;
+async function migrate(db) {
+  await db.prepare('CREATE TABLE IF NOT EXISTS app_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)').run();
+  const done = new Set((await db.prepare('SELECT version FROM app_migrations').all()).results.map((r) => r.version));
+  if (!done.has(1)) {
+    // databases created before migration tracking already hold the v1 schema
+    const t = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").first();
+    if (!t) await MIGRATIONS[0].apply(db);
+    await db.prepare("INSERT OR IGNORE INTO app_migrations VALUES (1, datetime('now'))").run();
+    done.add(1);
   }
+  for (const m of MIGRATIONS) {
+    if (done.has(m.v)) continue;
+    await m.apply(db);
+    await db.prepare("INSERT OR IGNORE INTO app_migrations VALUES (?, datetime('now'))").bind(m.v).run();
+  }
+}
+app.use('/api/*', async (c, next) => {
+  if (!schemaReady) { await migrate(c.env.DB); schemaReady = true; }
   return next();
 });
 
@@ -864,6 +891,8 @@ app.get('/api/dashboard', async (c) => {
     near, supCert, envToday, unacked,
   });
 });
+
+registerPhase2(app, { CAN, ROLES, all, one, run, fail, today, nowIso, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr, openNcr });
 
 app.all('/api/*', (c) => c.json({ error: 'ไม่พบ API' }, 404));
 
