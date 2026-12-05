@@ -7,6 +7,7 @@ import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
+import { registerFg, FG_MIGRATION } from './fg.js';
 
 const app = new Hono();
 
@@ -16,6 +17,11 @@ export const ROLES = {
   QCH: 'หัวหน้า QC', QC: 'พนักงาน QC', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
   SALES: 'ฝ่ายขาย', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
   EXT: 'ผู้ตรวจภายนอก (อ่านอย่างเดียว)',
+};
+const ROLE_DEPT = { TOP: 'MGMT', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', QC: 'QC', RA: 'RA', NPD: 'NPD', WH: 'WH', PU: 'PU', HR: 'HR', SALES: 'SALES', EXT: 'EXT', STAFF: 'WH' };
+export const DEPTS = {
+  MGMT: 'บริหาร', QA: 'ประกันคุณภาพ (QA)', QC: 'ควบคุมคุณภาพ (QC)', RA: 'RA / ทะเบียน', NPD: 'พัฒนาผลิตภัณฑ์ (NPD)',
+  WH: 'คลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'บุคคล (HR)', SALES: 'ขาย', EXT: 'ภายนอก',
 };
 const CAN = {
   admin: ['TOP', 'HOT'],
@@ -145,6 +151,12 @@ app.onError((err, c) => {
 const MIGRATIONS = [
   { v: 1, apply: (db) => runSql(db, SCHEMA) },
   { v: 2, apply: async (db) => { for (let i = 0; i < PHASE2.length; i += 50) await db.batch(PHASE2.slice(i, i + 50).map((x) => db.prepare(x))); } },
+  // v3 = FG import receiving / sampling / sorting (fg_* tables), user e-mail, self-registration, password reset
+  { v: 3, apply: async (db) => {
+    for (const sql of FG_MIGRATION) {
+      try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+    }
+  } },
 ];
 let schemaReady = false;
 async function migrate(db) {
@@ -179,7 +191,7 @@ app.post('/api/setup', async (c) => {
   const b = await c.req.json();
   if (!b.password || b.password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
   const { hash, salt } = await hashPassword(b.password);
-  await run(c.env.DB, 'INSERT INTO users (username, name, role, pw_hash, salt) VALUES (?,?,?,?,?)',
+  await run(c.env.DB, "INSERT INTO users (username, name, role, pw_hash, salt, dept) VALUES (?,?,?,?,?,'QA')",
     reqStr(b.username, 'ชื่อผู้ใช้').toLowerCase(), reqStr(b.name, 'ชื่อ-สกุล'), 'HOT', hash, salt);
   // first run: load document register (QM, SOP, WI, SD, 71 forms), gap checklist and demo master data
   const docs = await one(c.env.DB, 'SELECT COUNT(*) n FROM documents');
@@ -190,8 +202,9 @@ app.post('/api/setup', async (c) => {
 });
 app.post('/api/login', async (c) => {
   const b = await c.req.json();
-  const u = await one(c.env.DB, 'SELECT * FROM users WHERE username = ? AND active = 1', String(b.username || '').toLowerCase());
+  const u = await one(c.env.DB, 'SELECT * FROM users WHERE username = ?', String(b.username || '').trim().toLowerCase());
   if (!u || !(await checkPassword(u, b.password))) fail(401, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+  if (!u.active) fail(403, 'บัญชีถูกระงับ ติดต่อ Head of Technical');
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const exp = new Date(Date.now() + 12 * 3600 * 1000).toISOString();
   await run(c.env.DB, 'INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?,?)', token, u.id, exp);
@@ -219,21 +232,23 @@ app.post('/api/logout', async (c) => {
 app.get('/api/me', (c) => {
   const u = c.get('user');
   const perms = Object.keys(CAN).filter((k) => CAN[k].includes(u.role));
-  return c.json({ id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], perms, roles: ROLES });
+  return c.json({ id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], dept: u.dept, deptName: DEPTS[u.dept] || '', perms, roles: ROLES, depts: DEPTS });
 });
 
 // ---------- users ----------
-app.get('/api/users', async (c) => c.json(await all(c.env.DB, 'SELECT id, username, name, role, active, created_at FROM users ORDER BY id')));
+app.get('/api/users', async (c) => c.json(await all(c.env.DB, 'SELECT id, username, name, dept, role, active, created_at FROM users ORDER BY id')));
 app.post('/api/users', async (c) => {
   need(c, 'admin');
   const b = await c.req.json();
   if (!ROLES[b.role]) fail(400, 'ตำแหน่งไม่ถูกต้อง');
+  if (!b.dept) b.dept = ROLE_DEPT[b.role];
+  if (!DEPTS[b.dept]) fail(400, 'กรุณาเลือกแผนก');
   if (!b.password || b.password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
   const { hash, salt } = await hashPassword(b.password);
   const exists = await one(c.env.DB, 'SELECT id FROM users WHERE username = ?', String(b.username).toLowerCase());
   if (exists) fail(400, 'ชื่อผู้ใช้นี้มีแล้ว');
-  const row = await one(c.env.DB, 'INSERT INTO users (username, name, role, pw_hash, salt) VALUES (?,?,?,?,?) RETURNING id, username, name, role',
-    reqStr(b.username, 'ชื่อผู้ใช้').toLowerCase(), reqStr(b.name, 'ชื่อ-สกุล'), b.role, hash, salt);
+  const row = await one(c.env.DB, 'INSERT INTO users (username, name, dept, role, pw_hash, salt) VALUES (?,?,?,?,?,?) RETURNING id, username, name, dept, role',
+    reqStr(b.username, 'ชื่อผู้ใช้').toLowerCase(), reqStr(b.name, 'ชื่อ-สกุล'), b.dept, b.role, hash, salt);
   await audit(c, 'users', row.id, 'CREATE', null, row);
   return c.json(row);
 });
@@ -245,7 +260,14 @@ app.put('/api/users/:id', async (c) => {
   const patch = {};
   if (!self && b.role !== undefined) { if (!ROLES[b.role]) fail(400, 'ตำแหน่งไม่ถูกต้อง'); patch.role = b.role; }
   if (!self && b.active !== undefined) patch.active = bool(b.active);
+  if (!self && (patch.role !== undefined || patch.active !== undefined)) {
+    // the setup account (lowest id) is the system owner, Head of Technical: it cannot be demoted or suspended
+    const owner = await one(c.env.DB, 'SELECT MIN(id) id FROM users');
+    if (owner && owner.id === id && (patch.active === 0 || (patch.role && patch.role !== 'HOT')))
+      fail(400, 'บัญชีเจ้าของระบบ (Head of Technical) ลดสิทธิ์หรือระงับไม่ได้');
+  }
   if (b.name) patch.name = b.name;
+  if (!self && b.dept !== undefined) { if (!DEPTS[b.dept]) fail(400, 'แผนกไม่ถูกต้อง'); patch.dept = b.dept; }
   if (b.new_password) {
     if (b.new_password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
     const { hash, salt } = await hashPassword(b.new_password); patch.pw_hash = hash; patch.salt = salt;
@@ -893,6 +915,7 @@ app.get('/api/dashboard', async (c) => {
 });
 
 registerPhase2(app, { CAN, ROLES, all, one, run, fail, today, nowIso, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr, openNcr });
+registerFg(app, { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo });
 
 app.all('/api/*', (c) => c.json({ error: 'ไม่พบ API' }, 404));
 
