@@ -9,7 +9,7 @@ export function registerPhase2(app, h) {
 
   // ---------- attachments (photos) ----------
   const ENTITIES = ['container', 'pallet_inspection', 'ncr', 'complaint', 'form_record', 'capa', 'scar', 'sorting',
-    'audit_item', 'training_record', 'supplier_eval', 'dispatch'];
+    'audit_item', 'training_record', 'supplier_eval', 'dispatch', 'dar', 'document'];
   const MAX_B64 = 1_400_000; // ~1 MB image; the browser resizes to 1600 px JPEG before upload
   app.get('/api/attachments', async (c) => {
     const e = c.req.query('entity'), id = c.req.query('entity_id');
@@ -196,10 +196,16 @@ export function registerPhase2(app, h) {
   });
   app.get('/api/training-matrix', async (c) => {
     const db = c.env.DB;
-    const users = await all(db, "SELECT id, name, role FROM users WHERE active = 1 AND role != 'EXT' ORDER BY role, name");
+    const users = await all(db, "SELECT id, name, role, dept FROM users WHERE active = 1 AND role != 'EXT' ORDER BY role, name");
     const courses = await all(db, "SELECT id, code, name, roles, validity_months FROM courses WHERE status = 'ACTIVE' ORDER BY code");
-    const recs = await all(db, "SELECT user_id, course_id, MAX(expires_on) exp FROM training_records WHERE status = 'ACTIVE' AND result = 'PASS' AND user_id IS NOT NULL GROUP BY user_id, course_id");
+    const recs = await all(db, "SELECT user_id, course_id, MAX(expires_on) exp, MAX(trained_on) last FROM training_records WHERE status = 'ACTIVE' AND result = 'PASS' AND user_id IS NOT NULL GROUP BY user_id, course_id");
     const map = Object.fromEntries(recs.map((r) => [`${r.user_id}:${r.course_id}`, r.exp]));
+    const lastOn = Object.fromEntries(recs.map((r) => [`${r.user_id}:${r.course_id}`, r.last]));
+    // a revised document flagged for retraining (DAR, SOP-VPR-QA-01) needs training on or after its approval date
+    const rt = await all(db, `SELECT r.course_id, MAX(date(COALESCE(x.approved_at, r.created_at))) since, GROUP_CONCAT(r.doc_code || ' Rev.' || r.rev, ', ') docs,
+      ',' || GROUP_CONCAT(IFNULL(d.distribute_depts, d.dept), ',') || ',' depts
+      FROM doc_retrain r LEFT JOIN dars x ON x.id = r.dar_id LEFT JOIN documents d ON d.id = r.document_id WHERE r.status = 'OPEN' AND r.course_id IS NOT NULL GROUP BY r.course_id`).catch(() => []);
+    const retrain = Object.fromEntries(rt.map((r) => [r.course_id, r]));
     const d = today(), soon = addDays(d, 30);
     let required = 0, ok = 0;
     const rows = users.map((u) => ({ ...u, cells: courses.map((k) => {
@@ -209,6 +215,8 @@ export function registerPhase2(app, h) {
       const exp = map[`${u.id}:${k.id}`];
       if (!exp) return { s: 'MISSING' };
       if (exp < d) return { s: 'EXPIRED', exp };
+      const r = retrain[k.id];
+      if (r && (r.depts.includes(',ALL,') || r.depts.includes(`,${u.dept},`)) && (lastOn[`${u.id}:${k.id}`] || '') < r.since) return { s: 'RETRAIN', exp, docs: r.docs };
       ok++;
       return { s: exp <= soon ? 'EXPIRING' : 'OK', exp };
     }) }));
