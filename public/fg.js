@@ -71,7 +71,7 @@ PAGES['#/fg'].bind = (root) => {
 const NEW = { checks: {}, strict: false, photos: {}, countOk: null, shelfOk: null, minPct: R.DEFAULT_MIN_REMAINING_PCT };
 const todayIso = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 const ckRow = (c) => `<div class="fg-chk" data-ck="${c.key}"><div>${esc(c.label)}<div class="muted" style="font-size:12px">${esc(c.ref)} · ไม่ผ่าน → ${
-  c.fail === 'HOLD' ? '<b style="color:#C8102E">Hold ทั้ง Lot แจ้ง Head of Technical</b>' : c.fail === 'DOCS' ? '<b style="color:#C8102E">Hold รอเอกสาร</b>' : 'ตรวจแบบเข้มงวด'}</div></div>
+  c.fail === 'HOLD' ? '<b style="color:#B42B32">Hold ทั้ง Lot แจ้ง Head of Technical</b>' : c.fail === 'DOCS' ? '<b style="color:#B42B32">Hold รอเอกสาร</b>' : 'ตรวจแบบเข้มงวด'}</div></div>
   <div class="fg-pf"><button type="button" data-ckv="1">ผ่าน</button><button type="button" data-ckv="0">ไม่ผ่าน</button>${c.na ? '<button type="button" data-ckv="na">ไม่กำหนด</button>' : ''}</div></div>`;
 PAGES['#/fg/new'] = async () => {
   if (!isWorker()) return '<div class="alert red">เฉพาะพนักงาน QC หัวหน้า QC และ Head of Technical</div>';
@@ -243,7 +243,7 @@ function recvTab() {
   const canRecord = isWorker() && !['rejected', 'released'].includes(lot.status);
   const rows = pallets.map((p) => `<tr class="${p.state === 'planned' && canRecord ? 'pick' : ''} ${PF.pid === p.id ? 'sel' : ''}" data-pal="${p.state === 'planned' ? p.id : ''}">
       <td class="mono">${p.pallet_no}</td><td>${esc(R.GROUP_NAME[p.sample_group])}</td><td class="mono">${p.cartons}</td><td>${esc(p.layer)} <span class="mono">×${p.cartons_to_pull}</span></td>
-      <td class="mono">${p.plan_unopened}</td><td class="mono">${p.plan_opened}</td><td>${p.plan_taste ? '✔' : ''}${p.state === 'inspected' && p.plan_taste ? (p.tasted_ok === 1 ? ' ปกติ' : p.tasted_ok === 0 ? ' <b style="color:#C8102E">ผิดปกติ</b>' : ' ห้ามชิม') : ''}</td>
+      <td class="mono">${p.plan_unopened}</td><td class="mono">${p.plan_opened}</td><td>${p.plan_taste ? '✔' : ''}${p.state === 'inspected' && p.plan_taste ? (p.tasted_ok === 1 ? ' ปกติ' : p.tasted_ok === 0 ? ' <b style="color:#B42B32">ผิดปกติ</b>' : ' ห้ามชิม') : ''}</td>
       <td>${p.state === 'inspected' ? findingsText(p.findings) : '<span class="fg-tag">รอสุ่ม</span>'}</td><td>${p.state === 'inspected' ? userName(p.inspected_by) : ''}</td></tr>`).join('');
   return `<div class="card"><h2 style="margin-top:0">ใบตรวจตู้ (ส่วน ก)</h2><div class="row">${ckHtml}</div>${infoTxt ? `<div style="margin-top:6px">${infoTxt}</div>` : ''}
       <div class="muted" style="margin-top:6px">อุณหภูมิ ${lot.container_temp_c ?? '-'} °C · ${esc(lot.container_note || '')} ${lot.strict_reason ? '· ' + esc(lot.strict_reason) : ''} · บันทึกโดย ${userName(lot.created_by)} ${fmtDT(lot.created_at)}</div></div>
