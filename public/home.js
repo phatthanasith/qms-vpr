@@ -46,7 +46,7 @@ PAGES['#/'] = async () => {
     '/fg/': pill(s.hold, 'Hold', 'red') + pill(s.pcUnsigned, 'PC รอลงนาม') + pill((s.receiving || 0) + (s.sorting || 0), 'งานค้าง', 'blue'),
     '#/ncr': pill(c.ncrOpen, 'NCR เปิด', 'red') + pill(c.ncrOverdue, 'เกินกำหนด', 'red'),
     '#/capa': pill(c.capaOpen, 'CAR ค้าง') + pill(c.capaOverdue, 'เกินกำหนด', 'red'),
-    '#/docs': pill(c.darOpen, 'DAR ค้าง') + pill(d?.unacked?.length, 'รอรับทราบ'),
+    '#/docs': pill(c.darOpen, 'DAR ค้าง') + pill(c.darOverdue, 'DAR เกินกำหนด', 'red') + pill(d?.unacked?.length, 'รอรับทราบ'),
     '#/dashboard': pill(c.hold, 'พาเลท Hold', 'red'),
   };
   const groups = moduleGroups().filter(([, list]) => list.length);

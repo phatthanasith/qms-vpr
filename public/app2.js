@@ -121,7 +121,7 @@ PAGES['#/prp'].bind = (root) => {
 };
 
 // ---------- training & health ----------
-const TS = { OK: ['green', '✔'], EXPIRING: ['amber', 'ใกล้หมด'], EXPIRED: ['red', 'หมดอายุ'], MISSING: ['red', 'ยังไม่อบรม'] };
+const TS = { OK: ['green', '✔'], EXPIRING: ['amber', 'ใกล้หมด'], EXPIRED: ['red', 'หมดอายุ'], MISSING: ['red', 'ยังไม่อบรม'], RETRAIN: ['amber', 'อบรมซ้ำ (เอกสารเปลี่ยน)'] };
 PAGES['#/training'] = async () => {
   const tb = tabBar('trTab', [['MATRIX', 'Training Matrix'], ['REC', 'ประวัติการอบรม'], ['COURSE', 'หลักสูตร'], ['HEALTH', 'ตรวจสุขภาพประจำปี']], 'MATRIX');
   const [courses, users] = await Promise.all([api('/courses'), can('training') || can('admin') ? api('/users').catch(() => []) : []]);
@@ -132,7 +132,7 @@ PAGES['#/training'] = async () => {
     body = `<p>ความครอบคลุมการอบรมตาม Matrix: <b>${m.pct ?? '–'}%</b> (${m.ok}/${m.required}) · เป้าหมาย 100% · สิทธิ์ตามตำแหน่งกำหนดในหลักสูตร</p>
       <div class="row noprint" style="margin-bottom:8px"><button class="sec" id="prtmx">พิมพ์ Training Matrix</button></div>
       <div class="tbl"><table><thead><tr><th>ชื่อ</th><th>ตำแหน่ง</th>${m.courses.map((k) => `<th title="${esc(k.name)}">${esc(k.code)}</th>`).join('')}</tr></thead><tbody>
-      ${m.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(ME.roles[r.role] || r.role)}</td>${r.cells.map((x) => `<td>${x.s === '-' ? '<span class="muted">–</span>' : `<span class="badge b-${TS[x.s][0]}" title="${x.exp ? 'หมดอายุ ' + fmtDate(x.exp) : ''}">${TS[x.s][1]}</span>`}</td>`).join('')}</tr>`).join('')}
+      ${m.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(ME.roles[r.role] || r.role)}</td>${r.cells.map((x) => `<td>${x.s === '-' ? '<span class="muted">–</span>' : `<span class="badge b-${TS[x.s][0]}" title="${x.docs ? 'เอกสารเปลี่ยน: ' + esc(x.docs) + ' · ' : ''}${x.exp ? 'หมดอายุ ' + fmtDate(x.exp) : ''}">${TS[x.s][1]}</span>`}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div><p class="muted">${m.courses.map((k) => `${esc(k.code)} = ${esc(k.name)}`).join(' · ')}</p>`;
   } else if (tb.cur === 'REC') {
     const recs = await api('/training-records');

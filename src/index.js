@@ -10,6 +10,7 @@ import { registerPhase2 } from './phase2.js';
 import { registerFg, FG_MIGRATION, FG_V5 } from './fg.js';
 import { migrateV4, applyMasterList } from './docmap.js';
 import { migrateV5 } from './rev00.js';
+import { registerDocControl, DC_V6, FILL_DIST } from './doccontrol.js';
 
 const app = new Hono();
 
@@ -17,7 +18,7 @@ const app = new Hono();
 export const ROLES = {
   TOP: 'ผู้บริหารสูงสุด', HOT: 'Head of Technical (FST Leader)', RA: 'RA Supervisor', NPD: 'NPD',
   QCH: 'หัวหน้า QC', QC: 'พนักงาน QC', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
-  SALES: 'ฝ่ายขาย', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
+  SALES: 'ฝ่ายขาย', MGR: 'หัวหน้าแผนก (แผนกอื่น)', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
   EXT: 'ผู้ตรวจภายนอก (อ่านอย่างเดียว)',
 };
 const ROLE_DEPT = { TOP: 'ADM', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', QC: 'QC', RA: 'QA', NPD: 'RD', WH: 'WH', PU: 'PUR', HR: 'HR', SALES: 'MK', EXT: 'EXT', STAFF: 'WH' };
@@ -31,9 +32,11 @@ const CAN = {
   admin: ['TOP', 'HOT'],
   master: ['HOT', 'RA', 'NPD', 'PU', 'QCH'],
   dar_request: Object.keys(ROLES).filter((r) => r !== 'EXT'),
-  dar_review: ['HOT', 'QCH', 'RA', 'NPD', 'WH', 'PU', 'HR', 'DCC', 'TOP'],
+  // department-head review is checked per department in src/doccontrol.js (HEAD_ROLES + users.dept)
+  dar_check: ['DCC', 'HOT'],
   dar_approve: ['HOT', 'TOP'],
   dar_publish: ['DCC', 'HOT'],
+  doc_admin: ['DCC', 'HOT', 'RA'],
   receive: ['QC', 'QCH', 'HOT'],
   release_sorting: ['QCH', 'HOT'],
   hold: ['QC', 'QCH', 'WH', 'HOT'],
@@ -165,6 +168,12 @@ const MIGRATIONS = [
   { v: 4, apply: migrateV4 },
   // v5 = forms aligned with the Rev.00 controlled SOP/WI set (FG part A, per-pallet post-sort checks, reject destinations, PRP items)
   { v: 5, apply: migrateV5 },
+  // v6 = document control & DAR for every department (4-step workflow, distribution/recall, external docs, retraining)
+  { v: 6, apply: async (db) => {
+    for (const sql of DC_V6) {
+      try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+    }
+  } },
 ];
 let schemaReady = false;
 async function migrate(db) {
@@ -204,7 +213,7 @@ app.post('/api/setup', async (c) => {
     reqStr(b.username, 'ชื่อผู้ใช้').toLowerCase(), reqStr(b.name, 'ชื่อ-สกุล'), 'HOT', hash, salt);
   // first run: load document register (QM, SOP, WI, SD, 71 forms), gap checklist and demo master data
   const docs = await one(c.env.DB, 'SELECT COUNT(*) n FROM documents');
-  if (docs.n === 0) { await runSql(c.env.DB, SEED_DOCUMENTS); await applyMasterList(c.env.DB); }
+  if (docs.n === 0) { await runSql(c.env.DB, SEED_DOCUMENTS); await applyMasterList(c.env.DB); await run(c.env.DB, FILL_DIST); }
   const skus = await one(c.env.DB, 'SELECT COUNT(*) n FROM skus');
   if (skus.n === 0 && b.demo !== false) await runSql(c.env.DB, SEED_DEMO);
   return c.json({ ok: true });
@@ -331,86 +340,7 @@ app.put('/api/master/:kind/:id', async (c) => {
   return c.json(await update(c, kind, intOr(c.req.param('id')), obj, reqStr(b.reason, 'เหตุผลการแก้ไข')));
 });
 
-// ---------- document control (SOP-VPR-QA-01) ----------
-app.get('/api/documents', async (c) => {
-  const type = c.req.query('type'); const u = c.get('user');
-  const rows = await all(c.env.DB, `SELECT d.*, (SELECT COUNT(*) FROM doc_acks a WHERE a.document_id = d.id) ack_count,
-    (SELECT 1 FROM doc_acks a WHERE a.document_id = d.id AND a.user_id = ?) acked
-    FROM documents d ${type ? 'WHERE d.doc_type = ?' : ''} ORDER BY d.code, d.rev`, u.id, ...(type ? [type] : []));
-  return c.json(rows);
-});
-app.post('/api/documents/:id/ack', async (c) => {
-  const id = intOr(c.req.param('id'));
-  await run(c.env.DB, 'INSERT OR IGNORE INTO doc_acks (document_id, user_id) VALUES (?,?)', id, c.get('user').id);
-  await audit(c, 'documents', id, 'ACKNOWLEDGE', null, { read_and_understood: true });
-  return c.json({ ok: true });
-});
-app.get('/api/dars', async (c) => c.json(await all(c.env.DB, `SELECT d.*, ru.name requested_name, vu.name reviewed_name, au.name approved_name
-  FROM dars d LEFT JOIN users ru ON ru.id = d.requested_by LEFT JOIN users vu ON vu.id = d.reviewed_by LEFT JOIN users au ON au.id = d.approved_by
-  ORDER BY d.id DESC`)));
-app.post('/api/dars', async (c) => {
-  need(c, 'dar_request');
-  const b = await c.req.json();
-  if (!['NEW', 'REVISE', 'CANCEL'].includes(b.req_type)) fail(400, 'ประเภทคำขอไม่ถูกต้อง');
-  const code = reqStr(b.doc_code, 'รหัสเอกสาร').toUpperCase();
-  if (!/^(QM|SOP|WI|SD|FO)-VPR-(HR|ADM|ACC|PUR|MK|WH|PD|QC|QA|RD)-\d{2}$/.test(code)) fail(400, 'รหัสเอกสารต้องเป็นรูปแบบ ประเภท-VPR-หน่วยงาน-ลำดับ เช่น SOP-VPR-QA-01');
-  const existing = await one(c.env.DB, "SELECT * FROM documents WHERE code = ? AND status != 'OBSOLETE' ORDER BY rev DESC", code);
-  if (b.req_type === 'NEW' && existing) fail(400, 'มีเอกสารรหัสนี้แล้ว ให้ใช้คำขอแก้ไข');
-  if (b.req_type !== 'NEW' && !existing) fail(400, 'ไม่พบเอกสารรหัสนี้ในทะเบียน');
-  const no = await nextNo(c.env.DB, 'DAR');
-  const row = await one(c.env.DB, `INSERT INTO dars (no, doc_code, doc_title, req_type, reason, change_desc, requested_by)
-    VALUES (?,?,?,?,?,?,?) RETURNING *`, no, code, b.doc_title || existing?.title || '', b.req_type,
-    reqStr(b.reason, 'เหตุผล'), b.change_desc || '', c.get('user').id);
-  await audit(c, 'dars', row.id, 'CREATE', null, row);
-  return c.json(row);
-});
-app.post('/api/dars/:id/review', async (c) => {
-  need(c, 'dar_review');
-  const b = await c.req.json(); const id = intOr(c.req.param('id'));
-  const d = await one(c.env.DB, 'SELECT * FROM dars WHERE id = ?', id);
-  if (!d || d.status !== 'SUBMITTED') fail(400, 'คำขอนี้ไม่อยู่ในสถานะรอทบทวน');
-  if (d.requested_by === c.get('user').id) fail(400, 'ผู้ทบทวนต้องไม่ใช่ผู้ขอ');
-  await esign(c, b, `ทบทวน ${d.no}`);
-  return c.json(await update(c, 'dars', id, b.reject ? { status: 'REJECTED', reviewed_by: c.get('user').id, reviewed_at: nowIso() }
-    : { status: 'REVIEWED', reviewed_by: c.get('user').id, reviewed_at: nowIso() }, b.comment));
-});
-app.post('/api/dars/:id/approve', async (c) => {
-  need(c, 'dar_approve');
-  const b = await c.req.json(); const id = intOr(c.req.param('id'));
-  const d = await one(c.env.DB, 'SELECT * FROM dars WHERE id = ?', id);
-  if (!d || d.status !== 'REVIEWED') fail(400, 'คำขอนี้ต้องผ่านการทบทวนก่อนอนุมัติ');
-  if ([d.requested_by, d.reviewed_by].includes(c.get('user').id)) fail(400, 'ผู้อนุมัติต้องไม่ใช่ผู้ขอหรือผู้ทบทวน (ลงนามครบ 3 ระดับ)');
-  if (!b.reject) reqStr(b.impact_food_safety, 'การประเมินผลกระทบต่อความปลอดภัยอาหาร กฎหมาย ลูกค้า และเอกสารที่เกี่ยวข้อง');
-  await esign(c, b, `อนุมัติ ${d.no}`);
-  return c.json(await update(c, 'dars', id, {
-    status: b.reject ? 'REJECTED' : 'APPROVED', impact_food_safety: b.impact_food_safety,
-    approved_by: c.get('user').id, approved_at: nowIso(), effective_date: b.effective_date || today(),
-  }, b.comment));
-});
-app.post('/api/dars/:id/publish', async (c) => {
-  need(c, 'dar_publish');
-  const b = await c.req.json(); const id = intOr(c.req.param('id'));
-  const d = await one(c.env.DB, 'SELECT * FROM dars WHERE id = ?', id);
-  if (!d || d.status !== 'APPROVED') fail(400, 'คำขอนี้ยังไม่ได้รับอนุมัติ');
-  const eff = d.effective_date || today();
-  const cur = await one(c.env.DB, "SELECT * FROM documents WHERE code = ? AND status != 'OBSOLETE' ORDER BY rev DESC", d.doc_code);
-  if (cur && cur.status === 'DRAFT' && d.req_type !== 'CANCEL') {
-    // first issue of a draft document: the draft becomes the effective Rev.00
-    await update(c, 'documents', cur.id, { status: 'EFFECTIVE', title: d.doc_title || cur.title, effective_date: eff, review_due: addDays(eff, 365) }, `${d.no}: ประกาศใช้ครั้งแรก`);
-  } else {
-    if (cur && d.req_type !== 'NEW') await update(c, 'documents', cur.id, { status: 'OBSOLETE' }, `${d.no}: ${d.req_type === 'CANCEL' ? 'ยกเลิกเอกสาร' : 'แทนที่ด้วยฉบับใหม่'}`);
-  }
-  if (d.req_type !== 'CANCEL' && !(cur && cur.status === 'DRAFT')) {
-    const parts = d.doc_code.split('-');
-    const rev = !cur ? '00' : String(parseInt(cur.rev, 10) + 1).padStart(2, '0');
-    await insert(c, 'documents', {
-      code: d.doc_code, title: d.doc_title || cur?.title, doc_type: parts[0], dept: parts[2], rev, status: 'EFFECTIVE',
-      owner: cur?.owner, parent_code: cur?.parent_code, frequency: cur?.frequency, retention: cur?.retention,
-      effective_date: eff, review_due: addDays(eff, 365),
-    });
-  }
-  return c.json(await update(c, 'dars', id, { status: 'EFFECTIVE' }, 'ประกาศใช้'));
-});
+// ---------- document control & DAR: src/doccontrol.js (SOP-VPR-QA-01) ----------
 
 // ---------- receiving (SOP-VPR-WH-01 / FO-VPR-WH-01) ----------
 async function openNcr(c, { pallet_id, lot_id, source, description, severity }) {
@@ -890,7 +820,9 @@ app.get('/api/dashboard', async (c) => {
   const cmpT = await v(`SELECT COUNT(*) month, SUM(category='SAFETY') safety, SUM(status NOT IN ('RESPONDED','CLOSED') AND report_due < date('now')) late FROM complaints WHERE created_at >= ${m}`);
   const cmpQ = await v(`SELECT COUNT(*) q FROM complaints WHERE created_at >= date('now','-3 months')`);
   const docT = await v(`SELECT SUM(status='EFFECTIVE') effective, SUM(status='DRAFT') draft, SUM(status='EFFECTIVE' AND review_due < date('now')) review_overdue FROM documents`);
-  const darT = await v(`SELECT COUNT(*) open FROM dars WHERE status IN ('SUBMITTED','REVIEWED','APPROVED')`);
+  const darT = await v(`SELECT SUM(status IN ('SUBMITTED','REVIEWED','CHECKED','APPROVED','RETURNED')) open,
+    SUM(status IN ('SUBMITTED','REVIEWED','CHECKED','APPROVED','RETURNED') AND due_date < date('now')) overdue FROM dars`);
+  const darQ = await v(`SELECT COUNT(*) done, SUM(date(published_at) <= due_date) on_time FROM dars WHERE status = 'EFFECTIVE' AND published_at >= date('now','-3 months')`);
   const hold = await v(`SELECT COUNT(*) n, SUM(qty_available) qty FROM pallets WHERE status = 'HOLD'`);
   const stock = await v(`SELECT COUNT(*) n FROM pallets WHERE status = 'RELEASED'`);
   const near = await all(db, `SELECT p.pallet_no, s.code sku_code, l.lot_no, l.exp_date,
@@ -901,8 +833,10 @@ app.get('/api/dashboard', async (c) => {
   const tt = await one(db, 'SELECT * FROM trace_tests ORDER BY id DESC');
   const supCert = await all(db, `SELECT code, name, cert_expiry FROM suppliers WHERE cert_expiry IS NOT NULL AND cert_expiry < date('now','+90 days') ORDER BY cert_expiry`);
   const envToday = await all(db, "SELECT area, round FROM env_logs WHERE date(created_at) = date('now')");
+  // effective SOP/WI/SD/QM distributed to the user's department that the user has not yet read
   const unacked = await all(db, `SELECT d.code, d.title, d.rev FROM documents d WHERE d.status = 'EFFECTIVE' AND d.doc_type != 'FO'
-    AND NOT EXISTS (SELECT 1 FROM doc_acks a WHERE a.document_id = d.id AND a.user_id = ?) LIMIT 20`, u.id);
+    AND (d.distribute_depts = 'ALL' OR (',' || IFNULL(d.distribute_depts, d.dept) || ',') LIKE ?)
+    AND NOT EXISTS (SELECT 1 FROM doc_acks a WHERE a.document_id = d.id AND a.user_id = ?) LIMIT 20`, `%,${u.dept || '-'},%`, u.id);
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
   const kpis = [
     { name: 'พาเลทที่สุ่มตรวจรับ (เดือนนี้)', value: pct(pal.inspected || 0, pal.total), unit: '%', target: 100, op: '>=', ref: 'SOP-VPR-WH-01 / 7-Eleven' },
@@ -914,15 +848,17 @@ app.get('/api/dashboard', async (c) => {
     { name: 'ข้อร้องเรียน (เดือนนี้)', value: cmpT.month || 0, unit: 'เรื่อง', target: null, ref: `ด้านความปลอดภัย ${cmpT.safety || 0} · 3 เดือน ${cmpQ.q || 0}` },
     { name: 'เวลาสอบกลับ/Mock recall ล่าสุด', value: tt ? tt.minutes : null, unit: 'นาที', target: 120, op: '<=', ref: tt ? `${tt.no} ยอดตรง ${tt.balance_pct}%` : 'ยังไม่เคยทดสอบ' },
     { name: 'คะแนน Gap/Internal audit ล่าสุด', value: auditScore?.pct ?? null, unit: '%', target: 80, op: '>=', ref: lastAudit ? lastAudit.no : 'ยังไม่มี' },
+    { name: 'DAR เสร็จภายใน 10 วันทำการ (3 เดือน)', value: pct(darQ.on_time || 0, darQ.done), unit: '%', target: 90, op: '>=', ref: `SOP-VPR-QA-01 · ค้าง ${darT.open || 0} เกินกำหนด ${darT.overdue || 0}` },
     { name: 'เอกสารเกินรอบทบทวน', value: docT.review_overdue || 0, unit: 'ฉบับ', target: 0, op: '<=', ref: 'SOP-VPR-QA-01' },
   ];
   return c.json({
     kpis, counts: { hold: hold.n || 0, holdQty: hold.qty || 0, stock: stock.n || 0, ncrOpen: ncrT.open || 0, ncrOverdue: ncrT.overdue || 0,
-      capaOpen: capaT.open || 0, capaOverdue: capaT.overdue || 0, darOpen: darT.open || 0, docsEffective: docT.effective || 0, docsDraft: docT.draft || 0 },
+      capaOpen: capaT.open || 0, capaOverdue: capaT.overdue || 0, darOpen: darT.open || 0, darOverdue: darT.overdue || 0, docsEffective: docT.effective || 0, docsDraft: docT.draft || 0 },
     near, supCert, envToday, unacked,
   });
 });
 
+registerDocControl(app, { CAN, DEPTS, all, one, run, fail, today, nowIso, addDays, addWorkingDays, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr });
 registerPhase2(app, { CAN, ROLES, all, one, run, fail, today, nowIso, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr, openNcr });
 registerFg(app, { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo });
 
