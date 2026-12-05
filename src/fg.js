@@ -33,17 +33,15 @@ export const FG_MIGRATION = [
   'CREATE INDEX IF NOT EXISTS idx_fg_pallets_lot ON fg_pallets(lot_id)',
   'CREATE INDEX IF NOT EXISTS idx_fg_sort_rows_lot ON fg_sort_rows(lot_id)',
   'CREATE INDEX IF NOT EXISTS idx_fg_sort_checks_lot ON fg_sort_checks(lot_id)',
-  'ALTER TABLE users ADD COLUMN email TEXT',
-  'ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1',
-  'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)',
-  `CREATE TABLE IF NOT EXISTS password_resets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, salt TEXT NOT NULL,
-    expires_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0)`,
-  "INSERT OR IGNORE INTO settings (key, value, note) VALUES ('owner_email', 'phatthanasith.th@gmail.com', 'บัญชีเจ้าของระบบ (Head of Technical) — ลดสิทธิ์หรือระงับไม่ได้')",
+  "ALTER TABLE users ADD COLUMN dept TEXT",
+  // existing accounts: department from their position
+  `UPDATE users SET dept = CASE role WHEN 'TOP' THEN 'MGMT' WHEN 'HOT' THEN 'QA' WHEN 'DCC' THEN 'QA' WHEN 'AUDITOR' THEN 'QA'
+    WHEN 'QCH' THEN 'QC' WHEN 'QC' THEN 'QC' WHEN 'RA' THEN 'RA' WHEN 'NPD' THEN 'NPD' WHEN 'WH' THEN 'WH' WHEN 'PU' THEN 'PU'
+    WHEN 'HR' THEN 'HR' WHEN 'SALES' THEN 'SALES' WHEN 'EXT' THEN 'EXT' ELSE NULL END WHERE dept IS NULL`,
 ];
 
 export function registerFg(app, h) {
-  const { CAN, ROLES, all, one, run, fail, nowIso, audit, need, esign, intOr, reqStr, hashPassword, nextNo } = h;
+  const { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo } = h;
   CAN.fg_work = ['QC', 'QCH', 'HOT'];
   CAN.fg_sign = ['QCH', 'HOT'];
   CAN.fg_hold = ['HOT'];
@@ -300,72 +298,5 @@ export function registerFg(app, h) {
     stmts.push(auditStmt(c, d.lot.id, 'ลงนามปล่อยเข้า Q20', { ...patch, recon: rec }, b.note));
     await commit(c, d.lot, stmts);
     return c.json(view(await load(db, d.lot.id)));
-  });
-
-  // ---------- self-registration, approval and password reset ----------
-  const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
-  app.post('/api/register', async (c) => {
-    const b = await json(c);
-    const email = reqStr(b.email, 'อีเมล').toLowerCase();
-    if (!emailOk(email)) fail(400, 'อีเมลไม่ถูกต้อง');
-    if (!b.password || b.password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
-    const exists = await one(c.env.DB, 'SELECT id FROM users WHERE username = ? OR email = ?', email, email);
-    if (exists) fail(400, 'อีเมลนี้ลงทะเบียนแล้ว');
-    const { hash, salt } = await hashPassword(b.password);
-    const row = await one(c.env.DB, `INSERT INTO users (username, email, name, role, pw_hash, salt, active, approved)
-      VALUES (?,?,?,'STAFF',?,?,0,0) RETURNING id, username, name`, email, email, reqStr(b.name, 'ชื่อ-สกุล'), hash, salt);
-    await run(c.env.DB, `INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json) VALUES (?,?,?,?,?,?)`,
-      row.id, `${row.name} (STAFF)`, 'users', String(row.id), 'REGISTER', JSON.stringify({ email, approved: 0 }));
-    return c.json({ ok: true, message: 'ลงทะเบียนแล้ว บัญชีอยู่ในสถานะ "รออนุมัติ" จนกว่า Head of Technical จะอนุมัติและกำหนดสิทธิ์' });
-  });
-  app.post('/api/users/:id/approve', async (c) => {
-    need(c, 'fg_hold');
-    const b = await json(c); const id = intOr(c.req.param('id'));
-    if (id === c.get('user').id) fail(400, 'อนุมัติหรือเปลี่ยนสิทธิ์ของตัวเองไม่ได้');
-    if (!ROLES[b.role]) fail(400, 'เลือกตำแหน่ง');
-    const target = await one(c.env.DB, 'SELECT * FROM users WHERE id = ?', id); if (!target) fail(404, 'ไม่พบผู้ใช้');
-    await run(c.env.DB, 'UPDATE users SET approved = 1, active = 1, role = ? WHERE id = ?', b.role, id);
-    await audit(c, 'users', id, 'APPROVE', { role: target.role, approved: target.approved }, { role: b.role, approved: 1 }, b.reason);
-    return c.json({ ok: true });
-  });
-
-  const RESET_MINUTES = 15;
-  app.post('/api/forgot', async (c) => {
-    const b = await json(c); const email = String(b.email || '').trim().toLowerCase();
-    const generic = { ok: true, message: 'ถ้าอีเมลนี้มีในระบบ จะได้รับรหัสยืนยัน 6 หลักทางอีเมลภายในไม่กี่นาที (ใช้ได้ 15 นาที)' };
-    if (!c.env.RESEND_API_KEY || !c.env.MAIL_FROM) {
-      return c.json({ ok: false, message: 'ระบบยังไม่ได้ตั้งค่าการส่งอีเมล กรุณาติดต่อ Head of Technical เพื่อรีเซ็ตรหัสผ่าน' });
-    }
-    const u = emailOk(email) && await one(c.env.DB, 'SELECT * FROM users WHERE (email = ? OR username = ?) AND active = 1', email, email);
-    if (!u) return c.json(generic);
-    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-    const { hash, salt } = await hashPassword(code);
-    const exp = new Date(Date.now() + RESET_MINUTES * 60000).toISOString();
-    await run(c.env.DB, 'UPDATE password_resets SET used = 1 WHERE user_id = ?', u.id);
-    await run(c.env.DB, 'INSERT INTO password_resets (user_id, code_hash, salt, expires_at) VALUES (?,?,?,?)', u.id, hash, salt, exp);
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST', headers: { authorization: `Bearer ${c.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: c.env.MAIL_FROM, to: [u.email || email], subject: 'QMS-VPR รหัสยืนยันการตั้งรหัสผ่านใหม่',
-        text: `รหัสยืนยันของคุณคือ ${code}\nใช้ได้ภายใน ${RESET_MINUTES} นาที หากคุณไม่ได้ขอ ให้เพิกเฉยอีเมลนี้` }),
-    });
-    if (!r.ok) console.error('reset mail failed', r.status, await r.text());
-    return c.json(generic);
-  });
-  app.post('/api/reset', async (c) => {
-    const b = await json(c); const email = String(b.email || '').trim().toLowerCase();
-    if (!b.new_password || b.new_password.length < 8) fail(400, 'รหัสผ่านอย่างน้อย 8 ตัวอักษร');
-    const bad = () => fail(400, 'รหัสยืนยันไม่ถูกต้องหรือหมดอายุ');
-    const u = await one(c.env.DB, 'SELECT * FROM users WHERE (email = ? OR username = ?) AND active = 1', email, email); if (!u) bad();
-    const r = await one(c.env.DB, 'SELECT * FROM password_resets WHERE user_id = ? AND used = 0 AND expires_at > ? ORDER BY id DESC', u.id, new Date().toISOString());
-    if (!r || r.attempts >= 5) bad();
-    const { hash } = await hashPassword(String(b.code || ''), r.salt);
-    if (hash !== r.code_hash) { await run(c.env.DB, 'UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?', r.id); bad(); }
-    const np = await hashPassword(b.new_password);
-    await run(c.env.DB, 'UPDATE password_resets SET used = 1 WHERE id = ?', r.id);
-    await run(c.env.DB, 'UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?', np.hash, np.salt, u.id);
-    await run(c.env.DB, 'DELETE FROM sessions WHERE user_id = ?', u.id);
-    await run(c.env.DB, `INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json) VALUES (?,?,?,?,?,?)`,
-      u.id, `${u.name} (${u.role})`, 'users', String(u.id), 'PASSWORD_RESET', JSON.stringify({ via: 'email code' }));
-    return c.json({ ok: true });
   });
 }

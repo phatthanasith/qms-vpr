@@ -624,16 +624,26 @@ PAGES['#/users'] = async () => {
   return `<h1>ผู้ใช้และค่าตั้ง</h1><div class="sub">สิทธิ์ตามตำแหน่ง (RBAC) ตามโครงสร้างองค์กรใน QM-VPR-QA-01 ข้อ 6</div>
     <div class="card"><h2 style="margin-top:0">เปลี่ยนรหัสผ่านของฉัน</h2><form class="f" id="pwf"><label>รหัสผ่านใหม่ (≥ 8 ตัว)<input type="password" name="new_password" required minlength="8"></label><div><button>เปลี่ยน</button></div></form></div>
     ${can('admin') ? `<div class="card"><h2 style="margin-top:0">เพิ่มผู้ใช้</h2><form class="f" id="uf"><label>ชื่อผู้ใช้<input name="username" required></label><label>ชื่อ-สกุล<input name="name" required></label>
-      <label>ตำแหน่ง<select name="role">${Object.entries(ME.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+      <label>แผนก<select name="dept" required><option value="">เลือกแผนก</option>${Object.entries(ME.depts).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+      <label>ตำแหน่ง (กำหนดสิทธิ์การใช้งาน)<select name="role">${Object.entries(ME.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
       <label>รหัสผ่านเริ่มต้น (≥ 8 ตัว)<input name="password" type="password" required minlength="8"></label><div><button>เพิ่ม</button></div></form></div>` : ''}
-    ${tbl([['ชื่อผู้ใช้', (r) => esc(r.username)], ['ชื่อ', (r) => esc(r.name)], ['ตำแหน่ง', (r) => esc(ME.roles[r.role])], ['สถานะ', (r) => (r.active ? '<span class="badge b-green">ใช้งาน</span>' : '<span class="badge b-red">ระงับ</span>')],
-      ['', (r) => (can('admin') && r.id !== ME.id ? `<button class="sm sec" data-ua="${r.id}" data-on="${r.active}">${r.active ? 'ระงับ' : 'เปิดใช้'}</button> <button class="sm sec" data-ur="${r.id}">รีเซ็ตรหัส</button>` : '')]], users)}
+    ${tbl([['ชื่อผู้ใช้', (r) => esc(r.username)], ['ชื่อ', (r) => esc(r.name)], ['แผนก', (r) => esc(ME.depts[r.dept] || '-')], ['ตำแหน่ง', (r) => esc(ME.roles[r.role])], ['สถานะ', (r) => (r.active ? '<span class="badge b-green">ใช้งาน</span>' : '<span class="badge b-red">ระงับ</span>')],
+      ['', (r) => (can('admin') && r.id !== ME.id ? `<button class="sm sec" data-ue="${r.id}">แผนก/ตำแหน่ง</button> ${r.id === users[0]?.id ? '<span class="muted">เจ้าของระบบ</span>' : `<button class="sm sec" data-ua="${r.id}" data-on="${r.active}">${r.active ? 'ระงับ' : 'เปิดใช้'}</button>`} <button class="sm sec" data-ur="${r.id}">รีเซ็ตรหัส</button>` : (r.id === ME.id ? '<span class="muted">ลดสิทธิ์/ระงับตัวเองไม่ได้</span>' : ''))]], users)}
     <h2>ค่าตั้งเกณฑ์</h2>${tbl([['ค่า', (r) => `<b>${esc(r.key)}</b><br><span class="muted">${esc(r.note || '')}</span>`], ['ค่าปัจจุบัน', (r) => esc(r.value)], ['', (r) => (can('admin') ? `<button class="sm sec" data-set="${esc(r.key)}">แก้ไข</button>` : '')]], settings)}`;
 };
 PAGES['#/users'].bind = (root) => {
   $('#pwf', root).onsubmit = (e) => { e.preventDefault(); act(() => api(`/users/${ME.id}`, { method: 'PUT', body: formData(e.target) }), 'เปลี่ยนรหัสผ่านแล้ว'); };
   const uf = $('#uf', root); if (uf) uf.onsubmit = (e) => { e.preventDefault(); act(() => api('/users', { body: formData(uf) }), 'เพิ่มผู้ใช้แล้ว'); };
   $$('[data-ua]', root).forEach((b) => (b.onclick = () => act(() => api(`/users/${b.dataset.ua}`, { method: 'PUT', body: { active: b.dataset.on === '1' ? 0 : 1 } }), 'บันทึกแล้ว')));
+  $$('[data-ue]', root).forEach((b) => (b.onclick = async () => {
+    const u = (await api('/users')).find((x) => String(x.id) === b.dataset.ue);
+    const box = modal(`<h2>แผนกและตำแหน่ง: ${esc(u.name)}</h2><form class="f" id="ef">
+      <label>แผนก<select name="dept" required>${Object.entries(ME.depts).map(([k, v]) => `<option value="${k}" ${u.dept === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      <label>ตำแหน่ง (สิทธิ์)<select name="role">${Object.entries(ME.roles).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      <label class="wide">เหตุผล<input name="reason" required></label><div class="row wide"><button>บันทึก</button><button type="button" class="sec" id="cx">ยกเลิก</button></div></form>`);
+    $('#cx', box).onclick = closeModal;
+    $('#ef', box).onsubmit = async (e) => { e.preventDefault(); try { await api(`/users/${u.id}`, { method: 'PUT', body: formData(e.target) }); closeModal(); toast('บันทึกแล้ว'); route(); } catch (err) { toast(err.message, true); } };
+  }));
   $$('[data-ur]', root).forEach((b) => (b.onclick = () => {
     const box = modal(`<h2>รีเซ็ตรหัสผ่าน</h2><form class="f" id="rf"><label>รหัสผ่านใหม่<input type="password" name="new_password" minlength="8" required></label><div class="row wide"><button>บันทึก</button><button type="button" class="sec" id="cx">ยกเลิก</button></div></form>`);
     $('#cx', box).onclick = closeModal;
@@ -661,7 +671,8 @@ async function loginScreen() {
   }
   app.innerHTML = `<div class="login card"><h1>QMS-VPR</h1><p class="muted">ระบบการจัดการความปลอดภัยอาหารและคุณภาพ<br>บริษัท แวลู่พลัส รีเทล จำกัด</p>
     <form class="f" id="lf" style="grid-template-columns:1fr"><label>ชื่อผู้ใช้<input name="username" required autocomplete="username"></label>
-    <label>รหัสผ่าน<input type="password" name="password" required autocomplete="current-password"></label><button>เข้าสู่ระบบ</button></form></div>`;
+    <label>รหัสผ่าน<input type="password" name="password" required autocomplete="current-password"></label><button>เข้าสู่ระบบ</button>
+    <p class="muted" style="font-size:13px">ยังไม่มีบัญชีหรือลืมรหัสผ่าน: ติดต่อ Head of Technical เพื่อสร้างบัญชี กำหนดแผนก ตำแหน่ง หรือรีเซ็ตรหัสผ่าน</p></form></div>`;
   $('#lf').onsubmit = async (e) => { e.preventDefault(); try { await api('/login', { body: formData(e.target) }); start(); } catch (err) { toast(err.message, true); } };
 }
 async function route() {

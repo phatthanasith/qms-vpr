@@ -16,16 +16,20 @@ for (const [u, role] of [['fqa', 'QC'], ['fqb', 'QC'], ['fqh', 'QCH']]) {
   await call('hot', '/users', { username: u + sfx, name: u.toUpperCase(), role, password: PW });
   await call(u, '/login', { username: u + sfx, password: PW });
 }
-// self-registration → pending → approve
-const email = `new${sfx}@vpr.test`;
-t('register pending', (await call('n', '/register', { email, name: 'New QC', password: PW })).s === 200);
-const pend = await call('n', '/login', { username: email, password: PW });
-t('pending cannot log in', pend.s === 403 && /รออนุมัติ/.test(pend.j.error), pend);
-const nu = (await call('hot', '/users')).j.find((x) => x.email === email);
-t('QC lead cannot approve', (await call('fqh', `/users/${nu.id}/approve`, { role: 'QC' })).s === 403);
-t('HoT approves as QC', (await call('hot', `/users/${nu.id}/approve`, { role: 'QC' })).s === 200);
-t('approved logs in by email', (await call('n', '/login', { email, password: PW })).s === 200);
-t('forgot w/o mail config is explicit', (await call('x', '/forgot', { email })).j.ok === false);
+// username login, admin creates users with department + position
+const nu = await call('hot', '/users', { username: `wh${sfx}`, name: 'WH User', dept: 'WH', role: 'WH', password: PW });
+t('create user with dept', nu.s === 200 && nu.j.dept === 'WH', nu);
+t('bad dept refused', (await call('hot', '/users', { username: `x${sfx}`, name: 'X', dept: 'ZZ', role: 'QC', password: PW })).s === 400);
+t('QC lead cannot create users', (await call('fqh', '/users', { username: `y${sfx}`, name: 'Y', dept: 'QC', role: 'QC', password: PW })).s === 403);
+t('login by username', (await call('wh', '/login', { username: `wh${sfx}`, password: PW })).s === 200);
+t('me has dept', (await call('wh', '/me')).j.deptName === 'คลังสินค้า');
+t('change dept + role', (await call('hot', `/users/${nu.j.id}`, { dept: 'QC', role: 'QC', reason: 'ย้ายแผนก' }, 'PUT')).s === 200);
+t('suspended cannot log in', (await call('hot', `/users/${nu.j.id}`, { active: 0 }, 'PUT')).s === 200 && (await call('wh', '/login', { username: `wh${sfx}`, password: PW })).s === 403);
+const ownerId = (await call('hot', '/users')).j[0].id;
+await call('hot', '/users', { username: `top${sfx}`, name: 'TOP', dept: 'MGMT', role: 'TOP', password: PW }); await call('top', '/login', { username: `top${sfx}`, password: PW });
+t('owner cannot be demoted', (await call('top', `/users/${ownerId}`, { role: 'QC' }, 'PUT')).s === 400);
+t('owner cannot be suspended', (await call('top', `/users/${ownerId}`, { active: 0 }, 'PUT')).s === 400);
+t('register endpoint removed', (await call('n', '/register', { username: 'a', password: PW })).s === 401);
 
 const okChecks = { seal: true, clean: true, pest: true, odor: true, docs: true, label: true, shelf: true, cartons: true };
 const base = { container_no: 'tcnu1234567', seal_no: 'S1', supplier: 'Fujian Snack', product_name: 'เค้กไส้ครีม', product_code: 'SKU-DEMO', bbf: '2027-06-30', checks: okChecks };

@@ -8,8 +8,6 @@ if (work) {
   work[1] = work[1].filter(([href]) => !['#/receiving', '#/sorting'].includes(href));
   work[1].unshift(['#/fg', 'ตรวจรับ & คัด FG นำเข้า']);
 }
-const sys = NAV.find((g) => g[0] === 'ระบบ');
-if (sys) sys[1].push(['#/fg-users', 'อนุมัติผู้ใช้ & สิทธิ์']);
 
 const STATUS_TH = { receiving: 'ตรวจรับ', sorting: 'กำลังคัด', released: 'ปล่อยแล้ว', hold: 'Hold', rejected: 'ปฏิเสธ' };
 const RESULT_TH = { P: 'ผ่าน', PC: 'ผ่านแบบมีเงื่อนไข', H: 'Hold', R: 'ปฏิเสธ' };
@@ -349,62 +347,5 @@ PAGES['#/fg/lot'].bind = (root) => {
   if (rel) rel.onclick = async () => { const s = await sign(`ลงนามปล่อย Lot ${CUR.lot.lot_no} เข้า Q20 และอัปเดตคลัง`); if (s) act(() => api(`/fg/lots/${lotId}/release`, { body: s }), 'ปล่อย Lot เข้า Q20 แล้ว'); };
 };
 
-// ---------- users & roles (Head of Technical) ----------
-const FG_ROLES = [['QC', 'พนักงาน QC (qc)'], ['QCH', 'หัวหน้า QC (qc_lead)'], ['HOT', 'Head of Technical (head_tech)']];
-PAGES['#/fg-users'] = async () => {
-  if (!isHoT()) return '<div class="alert red">เฉพาะ Head of Technical</div>';
-  const users = await api('/users');
-  const roleSel = (u) => `<select data-role="${u.id}" ${u.id === ME.id ? 'disabled' : ''}>${Object.entries(ME.roles).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
-  const pending = users.filter((u) => u.approved === 0);
-  return `<div class="fgx"><h1>ผู้ใช้และสิทธิ์</h1><div class="sub">บทบาทในโมดูล FG: ${FG_ROLES.map(([, t]) => t).join(' · ')} · ตรวจสิทธิ์ที่เซิร์ฟเวอร์ทุกครั้ง</div>
-    <h2>รออนุมัติ (${pending.length})</h2>${tbl([['อีเมล', (u) => mono(u.email || u.username)], ['ชื่อ', (u) => esc(u.name)], ['ลงทะเบียน', (u) => fmtDT(u.created_at)],
-      ['กำหนดบทบาท', (u) => `<select data-ar="${u.id}">${FG_ROLES.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}${Object.entries(ME.roles).filter(([k]) => !['QC', 'QCH', 'HOT'].includes(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>`],
-      ['', (u) => `<button class="fg-btn sm primary" data-ap="${u.id}">อนุมัติ</button>`]], pending)}
-    <h2>ผู้ใช้ทั้งหมด</h2>${tbl([['ชื่อผู้ใช้/อีเมล', (u) => mono(u.email || u.username)], ['ชื่อ', (u) => esc(u.name)], ['บทบาท', roleSel],
-      ['สถานะ', (u) => (u.approved === 0 ? '<span class="fg-tag warn">รออนุมัติ</span>' : u.active ? 'ใช้งาน' : '<span class="fg-tag">ระงับ</span>')],
-      ['', (u) => (u.id === ME.id || u.approved === 0 ? (u.id === ME.id ? '<span class="muted">ลดสิทธิ์/ระงับตัวเองไม่ได้</span>' : '') : `<button class="fg-btn sm" data-act="${u.id}" data-on="${u.active}">${u.active ? 'ระงับ' : 'เปิดใช้'}</button>`)]],
-      users.filter((u) => u.approved !== 0))}</div>`;
-};
-PAGES['#/fg-users'].bind = (root) => {
-  $$('[data-ap]', root).forEach((b) => (b.onclick = () => act(() => api(`/users/${b.dataset.ap}/approve`, { body: { role: $(`[data-ar="${b.dataset.ap}"]`, root).value } }), 'อนุมัติแล้ว')));
-  $$('[data-role]', root).forEach((s) => (s.onchange = () => act(() => api(`/users/${s.dataset.role}`, { method: 'PUT', body: { role: s.value, reason: 'เปลี่ยนบทบาท' } }), 'เปลี่ยนบทบาทแล้ว')));
-  $$('[data-act]', root).forEach((b) => (b.onclick = () => act(() => api(`/users/${b.dataset.act}`, { method: 'PUT', body: { active: b.dataset.on === '1' ? 0 : 1 } }), 'บันทึกแล้ว')));
-};
-
-// ---------- login / register / forgot password ----------
-const loginScreenOrig = window.loginScreen;
-window.loginScreen = async function fgLoginScreen() {
-  const st = await api('/setup-status');
-  if (st.needsSetup) return loginScreenOrig();
-  const tab = sessionStorage.authTab || 'login';
-  const app = $('#app');
-  const forms = {
-    login: `<form class="f" id="af" style="grid-template-columns:1fr"><label>อีเมลหรือชื่อผู้ใช้<input name="username" required autocomplete="username"></label>
-      <label>รหัสผ่าน<input type="password" name="password" required autocomplete="current-password"></label><button class="fg-btn primary">เข้าสู่ระบบ</button>
-      <a href="#" id="forgot" class="muted">ลืมรหัสผ่าน</a></form>`,
-    register: `<form class="f" id="af" style="grid-template-columns:1fr"><label>อีเมล<input type="email" name="email" required autocomplete="email"></label>
-      <label>ชื่อ-สกุล<input name="name" required></label><label>รหัสผ่าน (≥ 8 ตัว)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
-      <button class="fg-btn primary">ลงทะเบียน</button><p class="muted">บัญชีใหม่อยู่ในสถานะ "รออนุมัติ" จนกว่า Head of Technical จะอนุมัติและกำหนดสิทธิ์</p></form>`,
-    forgot: `<form class="f" id="af" style="grid-template-columns:1fr"><label>อีเมล<input type="email" name="email" required></label><button class="fg-btn primary" name="send" value="1">ส่งรหัสยืนยันทางอีเมล</button>
-      <label>รหัสยืนยัน 6 หลัก<input name="code" inputmode="numeric" class="mono"></label><label>รหัสผ่านใหม่ (≥ 8 ตัว)<input type="password" name="new_password" autocomplete="new-password"></label>
-      <button type="button" class="fg-btn" id="doreset">ตั้งรหัสผ่านใหม่</button></form>`,
-  };
-  app.innerHTML = `<div class="login card fgx"><h1>QMS-VPR</h1><p class="muted">ระบบการจัดการความปลอดภัยอาหารและคุณภาพ<br>บริษัท แวลู่พลัส รีเทล จำกัด</p>
-    <div class="fg-filter">${[['login', 'เข้าสู่ระบบ'], ['register', 'ลงทะเบียน']].map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-at="${k}">${t}</button>`).join('')}</div>${forms[tab]}</div>`;
-  $$('[data-at]', app).forEach((b) => (b.onclick = () => { sessionStorage.authTab = b.dataset.at; window.loginScreen(); }));
-  const f = $('#af', app);
-  const fg = $('#forgot', app); if (fg) fg.onclick = (e) => { e.preventDefault(); sessionStorage.authTab = 'forgot'; window.loginScreen(); };
-  f.onsubmit = async (e) => {
-    e.preventDefault(); const d = formData(f);
-    try {
-      if (tab === 'login') { await api('/login', { body: d }); sessionStorage.authTab = 'login'; start(); }
-      else if (tab === 'register') { const r = await api('/register', { body: d }); toast(r.message); sessionStorage.authTab = 'login'; window.loginScreen(); }
-      else { const r = await api('/forgot', { body: { email: d.email } }); toast(r.message, r.ok === false); }
-    } catch (err) { toast(err.message, true); }
-  };
-  const rs = $('#doreset', app);
-  if (rs) rs.onclick = async () => { const d = formData(f); try { await api('/reset', { body: d }); toast('ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบได้เลย'); sessionStorage.authTab = 'login'; window.loginScreen(); } catch (err) { toast(err.message, true); } };
-};
-
 // app.js/app2.js may already have rendered before this module loaded
-if (!ME || location.hash.startsWith('#/fg')) route();
+if (ME && location.hash.startsWith('#/fg')) route();
