@@ -30,11 +30,12 @@ function badge(status) {
   const map = {
     PASS: 'green', RELEASED: 'green', EFFECTIVE: 'green', CLOSED: 'green', APPROVED: 'green', C: 'green', REPORTED: 'green', RESPONDED: 'green',
     FAIL: 'red', HOLD: 'red', CRITICAL: 'red', REJECTED: 'red', OPEN: 'amber', MAJOR: 'red', N: 'red', SAFETY: 'red', OBSOLETE: 'red',
-    QUARANTINE: 'amber', SUBMITTED: 'amber', REVIEWED: 'blue', DECIDED: 'blue', VERIFYING: 'blue', IN_PROGRESS: 'blue', MINOR: 'amber', P: 'amber',
+    QUARANTINE: 'amber', SUBMITTED: 'amber', REVIEWED: 'blue', CHECKED: 'blue', RETURNED: 'amber', CANCELLED: 'x', ISSUED: 'green', RECALLED: 'x', SUPERSEDED: 'x', ACTIVE: 'green', DECIDED: 'blue', VERIFYING: 'blue', IN_PROGRESS: 'blue', MINOR: 'amber', P: 'amber',
     DISPATCHED: 'blue', DRAFT: 'amber', SUSPENDED: 'red', SUSPEND: 'red', CONDITIONAL: 'amber', INVESTIGATING: 'blue',
   };
   const th = { PASS: 'ผ่าน', FAIL: 'ไม่ผ่าน', HOLD: 'Hold', RELEASED: 'ปล่อยแล้ว', QUARANTINE: 'รอตรวจ/คัด', DISPATCHED: 'จ่ายแล้ว', REJECTED: 'คัดออก/ทำลาย',
-    OPEN: 'เปิด', CLOSED: 'ปิด', DECIDED: 'ตัดสินแล้ว', EFFECTIVE: 'ใช้งาน', OBSOLETE: 'ยกเลิก', DRAFT: 'ร่าง', SUBMITTED: 'รอทบทวน', REVIEWED: 'รออนุมัติ',
+    OPEN: 'เปิด', CLOSED: 'ปิด', DECIDED: 'ตัดสินแล้ว', EFFECTIVE: 'ใช้งาน', OBSOLETE: 'Obsolete (ยกเลิกใช้)', DRAFT: 'ร่าง', SUBMITTED: 'รอหัวหน้าแผนกทบทวน', REVIEWED: 'รอ DCC ตรวจ', CHECKED: 'รอ HoT อนุมัติ', RETURNED: 'ส่งคืนแก้ไข', CANCELLED: 'ผู้ขอยกเลิก',
+    ISSUED: 'แจกจ่ายอยู่', RECALLED: 'เรียกคืนแล้ว', SUPERSEDED: 'ถูกแทนที่', ACTIVE: 'ใช้งาน',
     APPROVED: 'อนุมัติแล้ว รอประกาศใช้', SAFETY: 'ความปลอดภัย', QUALITY: 'คุณภาพ', VERIFYING: 'ทวนสอบประสิทธิผล', IN_PROGRESS: 'ดำเนินการ',
     RESPONDED: 'ตอบลูกค้าแล้ว', SUSPEND: 'ระงับ', SUSPENDED: 'ระงับ', INVESTIGATING: 'สอบสวน', REPORTED: 'ออกรายงานแล้ว' };
   return `<span class="badge b-${map[status] || 'x'}">${esc(th[status] || status)}</span>`;
@@ -71,7 +72,7 @@ function printDoc(opts) {
   const w = window.open('', '_blank');
   if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต pop-up', true); return; }
   w.document.write('<p style="font-family:sans-serif">กำลังเตรียมเอกสาร…</p>');
-  (DOC_REG ? Promise.resolve(DOC_REG) : api('/documents').then((r) => (DOC_REG = r)).catch(() => []))
+  (DOC_REG ? Promise.resolve(DOC_REG) : api('/documents/register').then((r) => (DOC_REG = r)).catch(() => []))
     .then((reg) => { w.document.open(); w.document.write(a4Html(opts, reg)); w.document.close(); });
 }
 function a4Html({ formCode, formName, subtitle = '', ref, header = {}, html = '', signers, landscape }, reg = []) {
@@ -138,7 +139,7 @@ const NAV = [
   ['ภาพรวม', [['#/', 'Dashboard & KPI']]],
   ['หน้างาน', [['#/receiving', 'ตรวจรับตู้/พาเลท'], ['#/sorting', 'คัด 100% & ปล่อย'], ['#/ncr', 'Hold / NCR'], ['#/dispatch', 'จ่ายสินค้า'], ['#/env', 'อุณหภูมิ/ความชื้นคลัง']]],
   ['สอบกลับ & แก้ไข', [['#/trace', 'สอบกลับ / Mock recall'], ['#/complaints', 'ข้อร้องเรียน'], ['#/capa', 'CAPA']]],
-  ['ระบบ', [['#/docs', 'ควบคุมเอกสาร'], ['#/audit', 'Internal Audit / Gap'], ['#/master', 'ข้อมูลหลัก'], ['#/log', 'Audit trail'], ['#/users', 'ผู้ใช้ & ค่าตั้ง']]],
+  ['ระบบ', [['#/docs', 'ควบคุมเอกสาร & DAR'], ['#/audit', 'Internal Audit / Gap'], ['#/master', 'ข้อมูลหลัก'], ['#/log', 'Audit trail'], ['#/users', 'ผู้ใช้ & ค่าตั้ง']]],
 ];
 function shell(content) {
   const h = location.hash || '#/';
@@ -180,58 +181,7 @@ PAGES['#/'] = async () => {
     ${tbl([['พาเลท', (r) => esc(r.pallet_no)], ['SKU', (r) => esc(r.sku_code)], ['Lot', (r) => esc(r.lot_no)], ['หมดอายุ', (r) => fmtDate(r.exp_date)], ['เหลือ (วัน)', (r) => esc(r.days_left)]], d.near)}`;
 };
 
-// ----- documents -----
-PAGES['#/docs'] = async () => {
-  const tab = sessionStorage.docTab || 'SOP';
-  const [docs, dars] = await Promise.all([api('/documents'), api('/dars')]);
-  const list = tab === 'DAR' ? [] : docs.filter((x) => (tab === 'ALL' ? true : tab === 'WI' ? ['WI', 'SD'].includes(x.doc_type) : x.doc_type === tab));
-  const tabs = [['QM', 'คู่มือ'], ['SOP', 'SOP'], ['WI', 'WI / SD'], ['FO', 'แบบฟอร์ม (71)'], ['ALL', 'Master List ทั้งหมด'], ['DAR', `คำขอ DAR (${dars.filter((x) => !['EFFECTIVE', 'REJECTED'].includes(x.status)).length})`]]
-    .map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${t.replace('ทั้งหมด', 'ทั้งหมด')}</button>`).join('');
-  let body;
-  if (tab === 'DAR') {
-    body = `${can('dar_request') ? `<div class="card"><h2 style="margin-top:0">ขอจัดทำ/แก้ไข/ยกเลิกเอกสาร (FO-VPR-QA-03)</h2><form class="f" id="darf">
-      <label>ประเภทคำขอ<select name="req_type"><option value="REVISE">แก้ไข</option><option value="NEW">จัดทำใหม่</option><option value="CANCEL">ยกเลิก</option></select></label>
-      <label>รหัสเอกสาร<input name="doc_code" placeholder="SOP-VPR-QA-01" required list="codes"></label>
-      <label>ชื่อเอกสาร (กรณีใหม่/เปลี่ยนชื่อ)<input name="doc_title"></label>
-      <label class="wide">เหตุผล<textarea name="reason" required></textarea></label>
-      <label class="wide">เนื้อหาที่เปลี่ยน (แนบลิงก์ไฟล์ร่างได้)<textarea name="change_desc"></textarea></label>
-      <div><button>ส่งคำขอ</button></div></form><datalist id="codes">${[...new Set(docs.map((x) => x.code))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>` : ''}
-      ${tbl([['เลขที่', (r) => esc(r.no)], ['เอกสาร', (r) => `${esc(r.doc_code)}<br><span class="muted">${esc(r.doc_title)}</span>`], ['ประเภท', (r) => esc(r.req_type)],
-        ['เหตุผล', (r) => esc(r.reason)], ['ผู้ขอ', (r) => `${esc(r.requested_name)}<br><span class="muted">${fmtDT(r.requested_at)}</span>`],
-        ['ทบทวน', (r) => (r.reviewed_name ? `${esc(r.reviewed_name)}<br><span class="muted">${fmtDT(r.reviewed_at)}</span>` : '')],
-        ['อนุมัติ', (r) => (r.approved_name ? `${esc(r.approved_name)}<br><span class="muted">${fmtDT(r.approved_at)}</span><br>${esc(r.impact_food_safety || '')}` : '')],
-        ['สถานะ', (r) => badge(r.status)],
-        ['', (r) => (r.status === 'SUBMITTED' && can('dar_review') ? `<button class="sm" data-dar="review" data-id="${r.id}">ทบทวน</button>` : '')
-          + (r.status === 'REVIEWED' && can('dar_approve') ? `<button class="sm" data-dar="approve" data-id="${r.id}">อนุมัติ</button>` : '')
-          + (r.status === 'APPROVED' && can('dar_publish') ? `<button class="sm" data-dar="publish" data-id="${r.id}">ประกาศใช้</button>` : '')]], dars)}`;
-  } else {
-    body = tbl([['รหัส', (r) => `<b>${esc(r.code)}</b>`], ['ชื่อ', (r) => esc(r.title)], ['Rev', (r) => esc(r.rev)], ['สถานะ', (r) => badge(r.status)],
-      ['อ้างอิง / เจ้าของ', (r) => esc(r.parent_code || r.owner || '')], ['ความถี่ / ระยะเก็บ', (r) => (r.frequency ? `${esc(r.frequency)}<br><span class="muted">${esc(r.retention)}</span>` : '')],
-      ['มีผล / ทบทวน', (r) => (r.effective_date ? `${fmtDate(r.effective_date)}<br><span class="muted">ทบทวน ${fmtDate(r.review_due)}</span>` : '')],
-      ['รับทราบ', (r) => (r.status === 'EFFECTIVE' ? (r.acked ? '<span class="badge b-green">อ่านแล้ว</span>' : `<button class="sm sec" data-ack="${r.id}">อ่านและเข้าใจแล้ว</button>`) + ` <span class="muted">${r.ack_count} คน</span>` : '')]], list);
-  }
-  return `<h1>ควบคุมเอกสาร</h1><div class="sub">SOP-VPR-QA-01 · ISO 22000 ข้อ 7.5 · รหัส ประเภท-VPR-หน่วยงาน-ลำดับ · ลงนาม 3 ระดับ (ผู้ขอ → ผู้ทบทวน → Head of Technical) · ทบทวนปีละครั้ง</div>
-    <div class="tabs noprint">${tabs}<button class="sec" id="prt">พิมพ์ Master List</button></div>${body}`;
-};
-PAGES['#/docs'].bind = (root) => {
-  $$('[data-tab]', root).forEach((b) => (b.onclick = () => { sessionStorage.docTab = b.dataset.tab; route(); }));
-  $('#prt', root).onclick = async () => {
-    const docs = await api('/documents');
-    printDoc({ formCode: 'FO-VPR-QA-04', formName: 'Document Master List', header: { 'จำนวนเอกสาร': docs.length },
-      html: tableHtml([['รหัส', (r) => esc(r.code)], ['ชื่อ', (r) => esc(r.title)], ['Rev', (r) => esc(r.rev)], ['สถานะ', (r) => esc(r.status)], ['มีผล', (r) => fmtDate(r.effective_date)], ['ทบทวน', (r) => fmtDate(r.review_due)]], docs) });
-  };
-  const f = $('#darf', root);
-  if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/dars', { body: formData(f) }), 'ส่งคำขอแล้ว'); };
-  $$('[data-ack]', root).forEach((b) => (b.onclick = () => act(() => api(`/documents/${b.dataset.ack}/ack`, { body: {} }), 'บันทึกการรับทราบแล้ว')));
-  $$('[data-dar]', root).forEach((b) => (b.onclick = async () => {
-    const kind = b.dataset.dar, id = b.dataset.id;
-    const extra = kind === 'approve' ? `<label class="wide">ประเมินผลกระทบต่อความปลอดภัยอาหาร กฎหมาย ลูกค้า และเอกสารที่เกี่ยวข้อง (SOP–WI–SD–FO)<textarea name="impact_food_safety"></textarea></label>
-      <label>วันที่มีผล<input type="date" name="effective_date" value="${new Date().toISOString().slice(0, 10)}"></label><label><input type="checkbox" name="reject" value="1" style="width:auto"> ไม่อนุมัติ</label>`
-      : kind === 'review' ? `<label class="wide">ความเห็น<textarea name="comment"></textarea></label><label><input type="checkbox" name="reject" value="1" style="width:auto"> ไม่ผ่านการทบทวน</label>` : '';
-    const s = await sign({ review: 'ทบทวนคำขอเอกสาร', approve: 'อนุมัติคำขอเอกสาร', publish: 'ประกาศใช้เอกสาร (เพิ่ม Rev / ยกเลิกฉบับเดิม)' }[kind], extra);
-    if (s) act(() => api(`/dars/${id}/${kind}`, { body: { ...s, reject: !!s.reject } }), 'บันทึกแล้ว');
-  }));
-};
+// ----- documents & DAR: public/docs.js -----
 
 // ----- receiving -----
 PAGES['#/receiving'] = async () => {

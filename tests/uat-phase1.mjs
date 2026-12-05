@@ -75,18 +75,23 @@ t('UAT7 self-verify refused', (await call('hot', `/env/${e1.j.id}/verify`, {})).
 await call('hot', `/master/skus/${skus[0].id}`, { shelf_life_days: 360, reason: 'อัปเดต Spec' }, 'PUT');
 const log = (await call('hot', '/audit-log?entity=skus&id=' + skus[0].id)).j;
 t('UAT6 audit trail old/new', log.some((l) => l.reason === 'อัปเดต Spec' && /365/.test(l.old_json)), log);
-// UAT8 DAR workflow
-const dar = await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'ปรับแผนสุ่ม' });
+// UAT8 DAR workflow (SOP-VPR-QA-01: requester -> dept head -> DCC -> HoT -> publish); full cases in tests/uat-docs.mjs
+t('QC cannot raise DAR for a WH document', (await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'x', change_desc: 'y' })).s === 403);
+const dar = await call('dcc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'ปรับแผนสุ่ม', change_desc: 'ข้อ 3 เดิม → ใหม่' });
 t('DAR created', dar.s === 200, dar);
-t('requester cannot review own', [400,403].includes((await call('qc', `/dars/${dar.j.id}/review`, { password: PW })).s));
-t('review', (await call('qch', `/dars/${dar.j.id}/review`, { password: PW })).s === 200);
+t('requester cannot review own', [400,403].includes((await call('dcc', `/dars/${dar.j.id}/review`, { password: PW })).s));
+t('QC head cannot review WH document', (await call('qch', `/dars/${dar.j.id}/review`, { password: PW })).s === 403);
+t('review by WH head', (await call('wh', `/dars/${dar.j.id}/review`, { password: PW })).s === 200);
+t('DCC check needs consistency', (await call('hot', `/dars/${dar.j.id}/check`, { password: PW })).s === 400);
+t('check', (await call('hot', `/dars/${dar.j.id}/check`, { password: PW, consistency_ok: true })).s === 200);
 t('approve requires impact', (await call('hot', `/dars/${dar.j.id}/approve`, { password: PW })).s === 400);
 t('approve', (await call('hot', `/dars/${dar.j.id}/approve`, { password: PW, impact_food_safety: 'ไม่กระทบ' })).s === 200);
-t('publish', (await call('dcc', `/dars/${dar.j.id}/publish`, {})).s === 200);
+t('publish', (await call('dcc', `/dars/${dar.j.id}/publish`, { password: PW })).s === 200);
 const docs = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-WH-01');
 t('UAT8 doc effective rev 00 from draft', docs.length === 1 && docs[0].status === 'EFFECTIVE', docs);
-const dar2 = (await call('qc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'rev01' })).j;
-await call('qch', `/dars/${dar2.id}/review`, { password: PW }); await call('hot', `/dars/${dar2.id}/approve`, { password: PW, impact_food_safety: 'x' }); await call('dcc', `/dars/${dar2.id}/publish`, {});
+const dar2 = (await call('dcc', '/dars', { req_type: 'REVISE', doc_code: 'SOP-VPR-WH-01', reason: 'rev01', change_desc: 'x' })).j;
+await call('wh', `/dars/${dar2.id}/review`, { password: PW }); await call('hot', `/dars/${dar2.id}/check`, { password: PW, consistency_ok: true });
+await call('hot', `/dars/${dar2.id}/approve`, { password: PW, impact_food_safety: 'x' }); await call('dcc', `/dars/${dar2.id}/publish`, { password: PW });
 const docs2 = (await call('hot', '/documents')).j.filter((d) => d.code === 'SOP-VPR-WH-01');
 t('rev01 effective, rev00 obsolete', docs2.some((d) => d.rev === '01' && d.status === 'EFFECTIVE') && docs2.some((d) => d.rev === '00' && d.status === 'OBSOLETE'), docs2);
 // UAT9 complaint safety
@@ -112,5 +117,5 @@ t('capa close', (await call('hot', `/capas/${capas[0].id}/close`, { password: PW
 t('UAT11 EXT read-only', (await call('ext', '/ncrs', { pallet_id: pals[2].id, description: 'x' })).s === 403);
 t('hold-all lot', (await call('hot', `/lots/${lots[0].id}/hold-all`, { password: PW, reason: 'Mock' })).j.held >= 1);
 const dash = await call('hot', '/dashboard');
-t('dashboard', dash.s === 200 && dash.j.kpis.length === 10, dash);
+t('dashboard', dash.s === 200 && dash.j.kpis.length === 11, dash);
 console.log(`\n${pass} passed, ${failn} failed`);
