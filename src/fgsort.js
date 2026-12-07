@@ -70,7 +70,7 @@ export function jobView(job, rows, checks, openRounds) {
     if (reject && !job.dispo_approved_by) b.push('ปลายทางสินค้าคัดออกยังไม่ได้รับอนุมัติจาก Head of Technical');
   }
   const byCode = R.rejectsByCode(rows); const rejectsByPoint = {};
-  for (const [code, n] of Object.entries(byCode)) { const p = R.checkpointOf(code); rejectsByPoint[p] = (rejectsByPoint[p] || 0) + n; }
+  for (const r of rows) for (const x of JSON.parse(r.reject_codes || '[]')) { const p = x.point || R.checkpointOf(x.code); rejectsByPoint[p] = (rejectsByPoint[p] || 0) + x.qty; }
   return { job, rows, checks, openRounds, pallets, postSort, daily, recon, rejectsByCode: byCode, rejectsByPoint, releaseBlockers: b };
 }
 
@@ -242,14 +242,25 @@ export function registerFgSort(app, h) {
     if (!round) fail(400, `ห้อง ${room.code} ไม่มีรอบที่กำลังคัด`);
     const v = await load(db, round.job_id);
     if (v.job.status !== 'open') fail(400, `งานคัดอยู่ในสถานะ ${v.job.status} บันทึกยอดไม่ได้ ให้ปิดรอบโดยไม่บันทึกยอด`);
-    const codes = (Array.isArray(b.reject_codes) ? b.reject_codes : []).map((x) => ({ code: String(x.code), qty: Number(x.qty) }));
+    const codes = (Array.isArray(b.reject_codes) ? b.reject_codes : []).map((x) => ({ code: String(x.code), qty: Number(x.qty), point: x.point == null ? R.checkpointOf(String(x.code)) : Number(x.point) }));
     for (const x of codes) {
       if (!R.DEFECT[x.code]) fail(400, `รหัสตำหนิ ${x.code} ไม่อยู่ในบัตรรหัส SD-VPR-WH-01`);
+      if (!R.CHECKPOINTS.some((c) => c.no === x.point)) fail(400, `จุดตรวจของ ${x.code} ต้องเป็น 1–7`);
       if (!Number.isInteger(x.qty) || x.qty < 1) fail(400, `จำนวนของ ${x.code} ต้องเป็นจำนวนเต็มมากกว่า 0`);
     }
-    const pass = Number(b.packs_pass);
-    if (!Number.isInteger(pass) || pass < 0) fail(400, 'จำนวนซองที่ผ่านต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
-    const reject = codes.reduce((a, x) => a + x.qty, 0); const packsIn = pass + reject;
+    const reject = codes.reduce((a, x) => a + x.qty, 0);
+    // the room records all packs sorted this round (paper FO-VPR-WH-02); pass = total − rejects. packs_pass is still accepted.
+    let pass;
+    if (b.packs_total != null && b.packs_total !== '') {
+      const tot = Number(b.packs_total);
+      if (!Number.isInteger(tot) || tot < 1) fail(400, 'จำนวนซองทั้งหมดที่คัดต้องเป็นจำนวนเต็มมากกว่า 0');
+      if (tot < reject) fail(400, `จำนวนซองทั้งหมด (${tot}) น้อยกว่ายอดคัดออก (${reject})`);
+      pass = tot - reject;
+    } else {
+      pass = Number(b.packs_pass);
+      if (!Number.isInteger(pass) || pass < 0) fail(400, 'จำนวนซองที่ผ่านต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
+    }
+    const packsIn = pass + reject;
     const crewIn = b.crew && typeof b.crew === 'object' ? b.crew : null;
     const ce = R.crewError(crewIn); if (ce) fail(400, ce);
     const crew = crewIn ? { points: Object.fromEntries(Object.entries(crewIn.points || {}).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v)),

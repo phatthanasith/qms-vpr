@@ -25,8 +25,8 @@ for (const [u, role] of [['ra', 'QC'], ['rb', 'QC'], ['rh', 'QCH'], ['rw', 'WH']
 let r = await call('ra', '/fg/rooms');
 const rooms = r.j.rooms; const V = (code) => rooms.find((x) => x.code === code);
 t('8 rooms V1–V8 seeded', ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8'].every((c) => V(c)), rooms.map((x) => x.code));
-const v1 = V('V1').id, v2 = V('V2').id, v3 = V('V3').id;
-for (const id of [v1, v2, v3]) { await call('hot', `/fg/rooms/${id}`, { active: true }, 'PATCH'); await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'reset' }); }
+const v1 = V('V1').id, v2 = V('V2').id, v3 = V('V3').id, v4 = V('V4').id;
+for (const id of [v1, v2, v3, v4]) { await call('hot', `/fg/rooms/${id}`, { active: true }, 'PATCH'); await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'reset' }); }
 
 // job typed at the room (no receiving lot needed)
 const lotA = 'LA' + sfx, lotB = 'LB' + sfx;
@@ -62,6 +62,9 @@ t('finish: bad basket size refused', (await call('ra', `/fg/rooms/${v1}/finish`,
 r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 60, reject_codes: [{ code: 'm3', qty: 2 }], note: 'partial' });
 t('crew stored with staff count (distinct names)', r.j.rows[0].staff_count === 4 && JSON.parse(r.j.rows[0].crew).points['2'] === 'แบ๋ว' && JSON.parse(r.j.rows[0].crew).basket_pcs === 64, r.j.rows[0]);
 t('rejects grouped by checkpoint (m3 → 1)', r.j.rejectsByPoint['1'] === 2, r.j.rejectsByPoint);
+await call('rb', `/fg/rooms/${v4}/start`, { product_name: 'Total test', lot_no: 'T' + sfx, pallet_tag: 'T1', cleared: true });
+const rt = await call('rb', `/fg/rooms/${v4}/finish`, { packs_total: 50, reject_codes: [{ code: 'm5', qty: 3, point: 7 }] });
+t('packs_total → pass = total − rejects, reject kept on row 7', rt.j.rows.at(-1).packs_pass === 47 && rt.j.rows.at(-1).packs_in === 50 && rt.j.rejectsByPoint['7'] === 3, rt.j.rows.at(-1));
 t('board remembers room crew', (await call('ra', '/fg/rooms')).j.rooms.find((x) => x.code === 'V1').crew?.stacker === 'ต้อม');
 t('finish V1 partial: row with room + pallet', r.s === 200 && r.j.rows[0].room_code === 'V1' && r.j.rows[0].packs_in === 62 && r.j.rows[0].pallet_tag === 'P1', r.j.rows);
 t('pallet P1 not in a room any more', !r.j.pallets.find((p) => p.tag === 'P1').in_room, r.j.pallets);
@@ -69,7 +72,9 @@ r = await call('rb', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P1' });
 t('continue P1 in V1 (same job, no clearance needed)', r.s === 200, r.j);
 r = await call('rb', `/fg/rooms/${v1}/finish`, { packs_pass: 38 });
 t('P1 totals over 2 rounds', r.j.pallets.find((p) => p.tag === 'P1').packs_in === 100 && r.j.pallets.find((p) => p.tag === 'P1').rounds === 2, r.j.pallets);
-r = await call('ra', `/fg/rooms/${v2}/finish`, { packs_pass: 100 });
+t('total less than rejects refused', /น้อยกว่ายอดคัดออก/.test((await call('ra', `/fg/rooms/${v2}/finish`, { packs_total: 1, reject_codes: [{ code: 'm5', qty: 2 }] })).j.error || ''));
+t('checkpoint of a reject must be 1–7', (await call('ra', `/fg/rooms/${v2}/finish`, { packs_total: 10, reject_codes: [{ code: 'm5', qty: 2, point: 9 }] })).s === 400);
+r = await call('ra', `/fg/rooms/${v2}/finish`, { packs_total: 100 });
 t('daily summary accumulates', r.j.daily.length === 1 && r.j.daily[0].packs_in === 200 && r.j.daily[0].cumulative === 200 && r.j.daily[0].rooms.join() === 'V1,V2', r.j.daily);
 t('line clearance needed when V1 switches to job B', /เคลียร์ห้อง/.test((await call('ra', `/fg/rooms/${v1}/start`, { job_id: jB, pallet_tag: 'B2' })).j.error || ''));
 t('line clearance needed when a new product is typed', /เคลียร์ห้อง/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'New', lot_no: 'N' + sfx, pallet_tag: 'X' })).j.error || ''));
