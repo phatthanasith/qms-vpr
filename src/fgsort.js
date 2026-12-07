@@ -31,7 +31,9 @@ export const FG_V8 = [
 ];
 
 // v9: MFD / BBD of the Lot being sorted (typed when the round starts)
-export const FG_V9 = ['ALTER TABLE fg_sort_jobs ADD COLUMN mfd TEXT', 'ALTER TABLE fg_sort_jobs ADD COLUMN bbd TEXT'];
+export const FG_V9 = ['ALTER TABLE fg_sort_jobs ADD COLUMN mfd TEXT', 'ALTER TABLE fg_sort_jobs ADD COLUMN bbd TEXT',
+  // item master: English name next to the Thai name (company item code list, e.g. 1IUMB06001)
+  'ALTER TABLE skus ADD COLUMN name_en TEXT'];
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v)) ? String(v) : null);
 /** Validated { mfd, bbd } from a body; empty fields stay null. */
 export function datesOf(b, fail) {
@@ -117,7 +119,8 @@ export function registerFgSort(app, h) {
     }
   }
   async function load(db, id) {
-    const job = await one(db, 'SELECT * FROM fg_sort_jobs WHERE id = ?', id);
+    const job = await one(db, `SELECT j.*, (SELECT s.name_en FROM skus s WHERE s.code = j.product_code) name_en,
+      (SELECT COUNT(*) FROM skus s WHERE s.code = j.product_code) in_master FROM fg_sort_jobs j WHERE j.id = ?`, id);
     if (!job) fail(404, 'ไม่พบงานคัด');
     const rows = await all(db, 'SELECT r.*, m.code room_code FROM fg_job_rows r LEFT JOIN fg_rooms m ON m.id = r.room_id WHERE r.job_id = ? ORDER BY r.id', id);
     const checks = await all(db, 'SELECT * FROM fg_job_checks WHERE job_id = ? ORDER BY id', id);
@@ -188,6 +191,10 @@ export function registerFgSort(app, h) {
     await commit(c, v.job, [patch(db, v.job.id, p), audit(c, v.job.id, 'แก้ไขข้อมูลงานคัด', p, b.reason)]);
     return c.json(await load(db, v.job.id));
   });
+
+  // item master for pickers (code, Thai / English name, shelf life, FDA no., allergens)
+  app.get('/api/fg/skus', async (c) => c.json(await all(c.env.DB,
+    "SELECT code, name, name_en, shelf_life_days, fda_no, allergens, may_contain FROM skus WHERE status = 'ACTIVE' ORDER BY code")));
 
   // ---------- rooms board ----------
   app.get('/api/fg/rooms', async (c) => {

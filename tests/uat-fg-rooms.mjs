@@ -164,5 +164,19 @@ t('same pallet into two rooms at once: only one wins', [x1.s, x2.s].filter((s) =
 for (const id of [v1, v2]) await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'test end' });
 t('HoT adds room V9', [200, 400].includes((await call('hot', '/fg/rooms', { code: 'V9' })).s));
 t('QC cannot add room', (await call('ra', '/fg/rooms', { code: 'V10' })).s === 403);
+// item master import (Excel paste) + picker list + English name on the job
+const code1 = 'T1IUMB' + sfx;
+r = await call('ra', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40g.' }] });
+t('QC cannot import item master', r.s === 403, r);
+t('import refuses duplicate codes in file', (await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'a' }, { code: code1, name: 'b' }] })).s === 400);
+t('import refuses bad code', (await call('hot', '/master/skus/import', { rows: [{ code: 'ab cd', name: 'a' }] })).s === 400);
+r = await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40g.' }, { code: code1 + 'B', name: 'ยูมิยูมิ ซอฟท์เค้ก 43 กรัม', name_en: 'UmiUmi Soft Cake 43g.', shelf_life_days: 120 }] });
+t('import adds new codes', r.s === 200 && r.j.added === 2, r.j);
+r = await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40 g' }, { code: code1 + 'B', name: 'ยูมิยูมิ ซอฟท์เค้ก 43 กรัม', name_en: 'UmiUmi Soft Cake 43g.' }] });
+t('re-import updates changed rows only', r.j.added === 0 && r.j.updated === 1 && r.j.same === 1, r.j);
+r = await call('ra', '/fg/skus');
+t('picker list has the imported item with English name', r.j.some((x) => x.code === code1 && x.name_en === 'UmiUmi Mini Cream Cake 40 g'), r.j.length);
+r = await call('ra', '/fg/jobs', { product_name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', product_code: code1, lot_no: 'SK' + sfx });
+t('job shows English name from the item master', r.j.job.name_en === 'UmiUmi Mini Cream Cake 40 g' && r.j.job.in_master === 1, r.j.job);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);
