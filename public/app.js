@@ -137,7 +137,7 @@ const tbl = (cols, rows) => `<div class="tbl">${tableHtml(cols, rows)}</div>`;
 // ---------- layout ----------
 const NAV = [
   ['ภาพรวม', [['#/', 'Dashboard & KPI']]],
-  ['หน้างาน', [['#/receiving', 'ตรวจรับตู้/พาเลท'], ['#/sorting', 'คัด 100% & ปล่อย'], ['#/ncr', 'Hold / NCR'], ['#/dispatch', 'จ่ายสินค้า'], ['#/env', 'อุณหภูมิ/ความชื้นคลัง']]],
+  ['หน้างาน', [['#/receiving', 'ตรวจรับตู้/พาเลท'], ['#/sorting', 'คัด 100% & ปล่อย'], ['#/ncr', 'Hold / NCR'], ['#/env', 'อุณหภูมิ/ความชื้นคลัง']]],
   ['สอบกลับ & แก้ไข', [['#/trace', 'สอบกลับ / Mock recall'], ['#/complaints', 'ข้อร้องเรียน'], ['#/capa', 'CAPA']]],
   ['ระบบ', [['#/docs', 'ควบคุมเอกสาร & DAR'], ['#/audit', 'Internal Audit / Gap'], ['#/master', 'ข้อมูลหลัก'], ['#/log', 'Audit trail'], ['#/users', 'ผู้ใช้ & ค่าตั้ง']]],
 ];
