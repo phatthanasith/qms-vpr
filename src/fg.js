@@ -57,6 +57,24 @@ export const FG_V5 = [
     WHERE key = 'receiving_min_remaining_pct' AND value = '50'`,
 ];
 
+// v7: one container check (part A) for many FG items / lots; 100% sorting recorded per working day
+export const FG_V7 = [
+  `CREATE TABLE IF NOT EXISTS fg_containers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT UNIQUE NOT NULL, container_no TEXT NOT NULL, seal_no TEXT NOT NULL, supplier TEXT NOT NULL,
+    received_on TEXT, info TEXT, checks TEXT NOT NULL, temp_c REAL, note TEXT, strict_mode INTEGER NOT NULL DEFAULT 0, strict_reason TEXT,
+    hold_reason TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  'ALTER TABLE fg_lots ADD COLUMN container_id INTEGER REFERENCES fg_containers(id)',
+  'ALTER TABLE fg_sort_rows ADD COLUMN work_date TEXT',
+  'CREATE INDEX IF NOT EXISTS idx_fg_lots_container ON fg_lots(container_id)',
+  // existing lots: one container per container number, header copied from its first lot
+  `INSERT INTO fg_containers (uid, container_no, seal_no, supplier, received_on, info, checks, temp_c, note, strict_mode, strict_reason, hold_reason, created_by, created_at)
+    SELECT lower(hex(randomblob(16))), l.container_no, l.seal_no, l.supplier, json_extract(l.container_info, '$.received_on'), l.container_info, l.container_checks,
+      l.container_temp_c, l.container_note, l.strict_mode, l.strict_reason, NULL, l.created_by, l.created_at
+    FROM fg_lots l WHERE l.container_id IS NULL AND l.id IN (SELECT MIN(id) FROM fg_lots WHERE container_id IS NULL GROUP BY container_no)`,
+  `UPDATE fg_lots SET container_id = (SELECT MIN(c.id) FROM fg_containers c WHERE c.container_no = fg_lots.container_no) WHERE container_id IS NULL`,
+  "UPDATE fg_sort_rows SET work_date = date(created_at, '+7 hours') WHERE work_date IS NULL",
+];
+
 export function registerFg(app, h) {
   const { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo } = h;
   CAN.fg_work = ['QC', 'QCH', 'HOT'];
@@ -106,6 +124,7 @@ export function registerFg(app, h) {
       releaseBlockers: R.releaseBlockers(d.lot, d.pallets, d.sortRows, d.checks),
       postSort: R.postSortStatus(d.lot, d.pallets, d.sortRows, d.checks),
       rejectsByCode: R.rejectsByCode(d.sortRows),
+      progress: R.sortProgress(d.lot, d.pallets, d.sortRows),
     };
   };
   const minRemainingPct = async (db) => {
@@ -116,58 +135,94 @@ export function registerFg(app, h) {
   // Hold the whole lot for a Critical found while sorting or in a post-sort basket (WI-VPR-WH-02 3.2, SOP 7.7)
   const holdPatch = (reason) => ({ status: 'hold', lot_result: 'H', hold_reason: reason, hold_decision: null });
 
+  const lotListSql = `SELECT l.*, (SELECT COUNT(*) FROM fg_pallets p WHERE p.lot_id = l.id) pallet_count,
+    (SELECT COUNT(*) FROM fg_pallets p WHERE p.lot_id = l.id AND p.state = 'planned') pending_count,
+    (SELECT COALESCE(SUM(packs_in), 0) FROM fg_sort_rows r WHERE r.lot_id = l.id) sorted_packs,
+    (SELECT MAX(work_date) FROM fg_sort_rows r WHERE r.lot_id = l.id) last_sort_date FROM fg_lots l`;
   // ---------- list & dashboard ----------
   app.get('/api/fg/lots', async (c) => {
     const f = c.req.query('filter') || 'open';
-    const where = { open: "status NOT IN ('released','rejected')", hold: "status = 'hold'", released: "status = 'released'", all: '1=1' }[f] || '1=1';
+    // sort = queue of the sorting module: every pallet sampled, result P or signed PC, not yet released
+    const SORTQ = `status IN ('receiving','sorting') AND lot_result IN ('P','PC') AND (lot_result = 'P' OR result_signed_by IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM fg_pallets p WHERE p.lot_id = l.id AND p.state = 'planned')`;
+    const where = { open: "status NOT IN ('released','rejected')", hold: "status = 'hold'", released: "status = 'released'", sort: SORTQ, all: '1=1' }[f] || '1=1';
     const cont = (c.req.query('container') || '').trim().toUpperCase();
-    const lots = await all(c.env.DB, `SELECT l.*, (SELECT COUNT(*) FROM fg_pallets p WHERE p.lot_id = l.id) pallet_count,
-      (SELECT COUNT(*) FROM fg_pallets p WHERE p.lot_id = l.id AND p.state = 'planned') pending_count
-      FROM fg_lots l WHERE ${cont ? 'container_no = ?' : where} ORDER BY l.id ${cont ? 'ASC' : 'DESC'} LIMIT 300`, ...(cont ? [cont] : []));
+    const cid = intOr(c.req.query('container_id'), null);
+    const lots = await all(c.env.DB, `${lotListSql} WHERE ${cid ? 'container_id = ?' : cont ? 'container_no = ?' : where} ORDER BY l.id ${cid || cont ? 'ASC' : 'DESC'} LIMIT 300`,
+      ...(cid ? [cid] : cont ? [cont] : []));
     const s = await one(c.env.DB, `SELECT SUM(status = 'hold') hold, SUM(lot_result = 'PC' AND result_signed_by IS NULL AND status != 'hold') pc_unsigned,
-      SUM(status = 'receiving') receiving, SUM(status = 'sorting') sorting FROM fg_lots`);
+      SUM(status = 'receiving') receiving, SUM(status = 'sorting') sorting,
+      SUM(status IN ('receiving','sorting') AND lot_result IN ('P','PC') AND (lot_result = 'P' OR result_signed_by IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM fg_pallets p WHERE p.lot_id = fg_lots.id AND p.state = 'planned')) sort_queue FROM fg_lots`);
     const rows = await all(c.env.DB, "SELECT findings FROM fg_pallets WHERE state = 'inspected' AND inspected_at >= datetime('now', '-90 days')");
     const top = {};
     for (const r of rows) for (const x of JSON.parse(r.findings || '[]')) top[x.code] = (top[x.code] || 0) + x.qty;
     const topDefects = Object.entries(top).map(([code, qty]) => ({ code, qty, sev: R.DEFECT[code]?.sev })).sort((a, b) => b.qty - a.qty).slice(0, 12);
-    return c.json({ lots, summary: { hold: s.hold || 0, pcUnsigned: s.pc_unsigned || 0, receiving: s.receiving || 0, sorting: s.sorting || 0 }, topDefects });
+    return c.json({ lots, summary: { hold: s.hold || 0, pcUnsigned: s.pc_unsigned || 0, receiving: s.receiving || 0, sorting: s.sorting || 0, sortQueue: s.sort_queue || 0 }, topDefects });
   });
 
-  // ---------- step 1: container check, create lot and sampling plan ----------
-  app.post('/api/fg/lots', async (c) => {
-    need(c, 'fg_work');
-    const b = await json(c);
-    const req = { container_no: 'เลขตู้', seal_no: 'เลขซีล', lot_no: 'เลข Lot', supplier: 'ผู้ผลิต', product_name: 'ชื่อสินค้า' };
+  // ---------- step 1: container check (part A header, once per container) ----------
+  const parseChecks = (src, list) => {
+    const out = {};
+    for (const k of list) { const x = src?.[k.key]; out[k.key] = x === true ? true : x === false ? false : k.na && x === 'na' ? 'na' : undefined; }
+    return out;
+  };
+  // validated container header + statement; uid lets later statements in the same batch refer to it
+  function containerDraft(c, b) {
+    const req = { container_no: 'เลขตู้', seal_no: 'เลขซีล', supplier: 'ผู้ผลิต' };
     const v = {}; for (const k of Object.keys(req)) v[k] = reqStr(b[k], req[k]);
-    const ppc = intOr(b.packs_per_carton), tc = intOr(b.total_cartons), cpp = intOr(b.cartons_per_pallet);
-    let plan; try { plan = R.buildPlan({ totalCartons: tc, packsPerCarton: ppc, cartonsPerPallet: cpp }, rand); } catch (e) { fail(400, e.message); }
-    if (plan.palletCount > 500) fail(400, 'จำนวนพาเลทเกิน 500 ตรวจสอบจำนวนลังอีกครั้ง');
-    const checks = {};
-    for (const k of R.CONTAINER_CHECKS) { const x = b.checks?.[k.key]; checks[k.key] = x === true ? true : x === false ? false : k.na && x === 'na' ? 'na' : undefined; }
+    const checks = parseChecks(b.checks, R.CONTAINER_ONLY_CHECKS);
+    let out; try { out = R.containerOnlyOutcome(checks); } catch (e) { fail(400, e.message); }
     const received = /^\d{4}-\d{2}-\d{2}$/.test(b.received_on || '') ? b.received_on : nowIso().slice(0, 10);
-    let shelf = R.remainingLife(b.mfd, b.bbf, received, await minRemainingPct(c.env.DB));
-    if (shelf?.error) fail(400, shelf.error);
-    if (!shelf) { if (b.shelf_ok !== true && b.shelf_ok !== false) fail(400, 'ใส่ MFD และ BBF เพื่อคำนวณอายุคงเหลือ หรือเลือกผลตรวจอายุคงเหลือเอง'); shelf = { manual: true, ok: b.shelf_ok }; }
-    let out; try { out = R.containerOutcome(checks, shelf); } catch (e) { fail(400, e.message); }
     const ci = b.info || {};
     const info = { received_on: received, container_type: R.CONTAINER_TYPES.includes(ci.container_type) ? ci.container_type : null, container_type_other: ci.container_type_other || null,
       arrived: ci.arrived || null, unload_start: ci.unload_start || null, unload_end: ci.unload_end || null, ci_no: ci.ci_no || null, po_no: ci.po_no || null,
       photos: { front: !!ci.photos?.front, seal: !!ci.photos?.seal, inside: !!ci.photos?.inside },
       count_ok: ci.count_ok === false ? false : ci.count_ok === true ? true : null, count_diff: intOr(ci.count_diff, null),
-      damaged_cartons: Math.max(0, intOr(ci.damaged_cartons, 0) || 0), pallet_tags: ci.pallet_tags || null, coa_na: checks.coa === 'na' };
+      damaged_cartons: Math.max(0, intOr(ci.damaged_cartons, 0) || 0) };
     if (info.count_ok === null) fail(400, 'ตรวจนับจำนวนลังรวมเทียบ Packing List (ตรง / ไม่ตรง)');
     if (!info.photos.front || !info.photos.seal) fail(400, 'ถ่ายรูปหน้าตู้และซีลก่อนบันทึก (SOP-VPR-WH-01 ข้อ 7.2)');
-    const strict = b.strict_mode || out.strict ? 1 : 0;
     const temp = b.container_temp_c === '' || b.container_temp_c == null ? null : Number(b.container_temp_c);
     if (temp !== null && !Number.isFinite(temp)) fail(400, 'อุณหภูมิไม่ถูกต้อง');
-    const uid = crypto.randomUUID(); const u = c.get('user'); const db = c.env.DB;
+    const strict = b.strict_mode || out.strict ? 1 : 0;
+    const row = { uid: crypto.randomUUID(), container_no: v.container_no.toUpperCase(), seal_no: v.seal_no, supplier: v.supplier, received_on: received,
+      info, checks, temp_c: temp, note: b.container_note || null, strict_mode: strict,
+      strict_reason: out.strictReason || (b.strict_mode ? 'เลือกตรวจแบบเข้มงวด' : null), hold_reason: out.reason };
+    const db = c.env.DB; const u = c.get('user');
+    const stmts = [db.prepare(`INSERT INTO fg_containers (uid, container_no, seal_no, supplier, received_on, info, checks, temp_c, note, strict_mode, strict_reason, hold_reason, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(row.uid, row.container_no, row.seal_no, row.supplier, received, JSON.stringify(info), JSON.stringify(checks),
+      temp, row.note, strict, row.strict_reason, row.hold_reason, u.id),
+    db.prepare(`INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json, reason, ip)
+      VALUES (?,?,'fg_container',CAST((SELECT id FROM fg_containers WHERE uid = ?) AS TEXT),'ตรวจตู้',?,?,?)`).bind(u.id, userLabel(u), row.uid,
+      JSON.stringify({ container_no: row.container_no, seal_no: row.seal_no, checks, info, temp, strict: !!strict }), row.hold_reason || row.strict_reason, c.req.header('cf-connecting-ip') ?? null)];
+    return { row, stmts };
+  }
+  const containerRow = (r) => ({ ...r, info: JSON.parse(r.info || '{}'), checks: JSON.parse(r.checks || '{}') });
+  // validated FG item / lot line of a container: item checks + shelf life + sampling plan (part A sections 2-4 and part B plan)
+  async function lotDraft(c, cont, b) {
+    const db = c.env.DB;
+    const req = { lot_no: 'เลข Lot', product_name: 'ชื่อสินค้า' };
+    const v = {}; for (const k of Object.keys(req)) v[k] = reqStr(b[k], req[k]);
+    const ppc = intOr(b.packs_per_carton), tc = intOr(b.total_cartons), cpp = intOr(b.cartons_per_pallet);
+    let plan; try { plan = R.buildPlan({ totalCartons: tc, packsPerCarton: ppc, cartonsPerPallet: cpp }, rand); } catch (e) { fail(400, e.message); }
+    if (plan.palletCount > 500) fail(400, 'จำนวนพาเลทเกิน 500 ตรวจสอบจำนวนลังอีกครั้ง');
+    const itemChecks = parseChecks(b.checks, R.ITEM_CHECKS);
+    const checks = { ...Object.fromEntries(R.CONTAINER_ONLY_CHECKS.map((k) => [k.key, cont.checks[k.key]])), ...itemChecks };
+    let shelf = R.remainingLife(b.mfd, b.bbf, cont.received_on, await minRemainingPct(db));
+    if (shelf?.error) fail(400, shelf.error);
+    if (!shelf) { if (b.shelf_ok !== true && b.shelf_ok !== false) fail(400, 'ใส่ MFD และ BBF เพื่อคำนวณอายุคงเหลือ หรือเลือกผลตรวจอายุคงเหลือเอง'); shelf = { manual: true, ok: b.shelf_ok }; }
+    let out; try { out = R.containerOutcome(checks, shelf); } catch (e) { fail(400, e.message); }
+    const info = { ...cont.info, pallet_tags: b.pallet_tags || null, coa_na: checks.coa === 'na' };
+    const strict = cont.strict_mode || b.strict_mode || out.strict ? 1 : 0;
+    const uid = crypto.randomUUID(); const u = c.get('user');
+    const contSel = cont.id ? '?' : '(SELECT id FROM fg_containers WHERE uid = ?)';
     const lotSel = '(SELECT id FROM fg_lots WHERE uid = ?)';
-    const stmts = [db.prepare(`INSERT INTO fg_lots (uid, lot_no, container_no, seal_no, product_name, product_code, supplier, mfd, bbf,
+    const stmts = [db.prepare(`INSERT INTO fg_lots (uid, container_id, lot_no, container_no, seal_no, product_name, product_code, supplier, mfd, bbf,
       packs_per_carton, total_cartons, cartons_per_pallet, n_unopened, n_opened, strict_mode, strict_reason, container_checks, container_temp_c,
-      container_note, status, lot_result, hold_reason, created_by, container_info, shelf_check) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
-      uid, v.lot_no.toUpperCase(), v.container_no.toUpperCase(), v.seal_no, v.product_name, b.product_code || null, v.supplier,
+      container_note, status, lot_result, hold_reason, created_by, container_info, shelf_check) VALUES (?,${contSel},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+      uid, cont.id || cont.uid, v.lot_no.toUpperCase(), cont.container_no, cont.seal_no, v.product_name, b.product_code || null, b.supplier || cont.supplier,
       b.mfd || null, b.bbf || null, ppc, tc, cpp, plan.nUnopened, plan.nOpened, strict,
-      out.strictReason || (b.strict_mode ? 'เลือกตรวจแบบเข้มงวด' : null), JSON.stringify(checks), temp, b.container_note || null,
+      out.strictReason || cont.strict_reason || (b.strict_mode ? 'เลือกตรวจแบบเข้มงวด' : null), JSON.stringify(checks), cont.temp_c, b.lot_note || cont.note || null,
       out.hold ? 'hold' : 'receiving', out.hold ? 'H' : null, out.reason, u.id, JSON.stringify(info), JSON.stringify(shelf))];
     for (const p of plan.pallets) {
       stmts.push(db.prepare(`INSERT INTO fg_pallets (lot_id, pallet_no, cartons, sample_group, layer, plan_unopened, plan_opened, plan_taste, cartons_to_pull)
@@ -175,20 +230,69 @@ export function registerFg(app, h) {
     }
     const aud = (action, detail, reason) => db.prepare(`INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json, reason, ip)
       VALUES (?,?,'fg_lot',CAST(${lotSel} AS TEXT),?,?,?,?)`).bind(u.id, userLabel(u), uid, action, JSON.stringify(detail), reason ?? null, c.req.header('cf-connecting-ip') ?? null);
-    stmts.push(aud('ตรวจตู้', { container_no: v.container_no, seal_no: v.seal_no, checks, info, shelf, temp, strict: !!strict }, out.reason || out.strictReason));
+    stmts.push(aud('เพิ่มรายการในตู้', { container_no: cont.container_no, product: v.product_name, lot_no: v.lot_no, item_checks: itemChecks, shelf, strict: !!strict }, out.reason || out.strictReason));
     stmts.push(aud('สร้างแผนการสุ่ม', { size: plan.size, pallets: plan.palletCount, last_cartons: plan.lastCartons, n_unopened: plan.nUnopened, n_opened: plan.nOpened, re: plan.re }));
+    return { uid, stmts };
+  }
+  async function loadContainer(db, id) {
+    const r = await one(db, 'SELECT * FROM fg_containers WHERE id = ?', id);
+    if (!r) fail(404, 'ไม่พบตู้');
+    return containerRow(r);
+  }
+
+  app.get('/api/fg/containers', async (c) => {
+    const f = c.req.query('filter') || 'open';
+    const lots = await all(c.env.DB, `${lotListSql} WHERE container_id IN (SELECT id FROM fg_containers ORDER BY id DESC LIMIT 200) ORDER BY l.id`);
+    const conts = (await all(c.env.DB, 'SELECT * FROM fg_containers ORDER BY id DESC LIMIT 200')).map(containerRow)
+      .map((x) => ({ ...x, lots: lots.filter((l) => l.container_id === x.id) }))
+      .filter((x) => f === 'all' || !x.lots.length || x.lots.some((l) => !['released', 'rejected'].includes(l.status)));
+    return c.json({ containers: conts });
+  });
+  app.post('/api/fg/containers', async (c) => {
+    need(c, 'fg_work');
+    const b = await json(c); const db = c.env.DB;
+    const { row, stmts } = containerDraft(c, b);
     await db.batch(stmts);
-    const lot = await one(db, 'SELECT * FROM fg_lots WHERE uid = ?', uid);
+    const cont = await one(db, 'SELECT id FROM fg_containers WHERE uid = ?', row.uid);
+    return c.json({ container: await loadContainer(db, cont.id), lots: [] });
+  });
+  app.get('/api/fg/containers/:id', async (c) => {
+    const cont = await loadContainer(c.env.DB, intOr(c.req.param('id')));
+    const lots = await all(c.env.DB, `${lotListSql} WHERE container_id = ? ORDER BY l.id`, cont.id);
+    const ids = [...new Set([cont.created_by, ...lots.flatMap((l) => [l.created_by, l.hold_decided_by])].filter(Boolean))];
+    const users = ids.length ? await all(c.env.DB, `SELECT id, name FROM users WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
+    return c.json({ container: cont, lots, users: Object.fromEntries(users.map((x) => [x.id, x.name])) });
+  });
+  // add one FG item / production lot to a container
+  app.post('/api/fg/containers/:id/lots', async (c) => {
+    need(c, 'fg_work');
+    const b = await json(c); const db = c.env.DB;
+    const cont = await loadContainer(db, intOr(c.req.param('id')));
+    const { uid, stmts } = await lotDraft(c, cont, b);
+    await db.batch(stmts);
+    const lot = await one(db, 'SELECT id FROM fg_lots WHERE uid = ?', uid);
+    return c.json(view(await load(db, lot.id)));
+  });
+  // one-step entry (container with a single lot): kept for existing clients and tests
+  app.post('/api/fg/lots', async (c) => {
+    need(c, 'fg_work');
+    const b = await json(c); const db = c.env.DB;
+    const cd = containerDraft(c, { ...b, checks: b.checks });
+    const ld = await lotDraft(c, { ...cd.row, id: null }, { ...b, supplier: b.supplier, lot_note: b.container_note });
+    await db.batch([...cd.stmts, ...ld.stmts]);
+    const lot = await one(db, 'SELECT id FROM fg_lots WHERE uid = ?', ld.uid);
     return c.json(view(await load(db, lot.id)));
   });
 
   app.get('/api/fg/lots/:id', async (c) => {
     const d = await load(c.env.DB, intOr(c.req.param('id')));
     const history = await all(c.env.DB, "SELECT id, ts, user_id, user_name, action, new_json, reason FROM audit_log WHERE entity = 'fg_lot' AND entity_id = ? ORDER BY id", String(d.lot.id));
-    const ids = new Set([d.lot.created_by, d.lot.result_signed_by, d.lot.hold_decided_by, d.lot.released_by, d.lot.dispo_by, d.lot.dispo_approved_by,
+    const ids = new Set([d.lot.created_by, d.lot.container_id ? (await one(c.env.DB, 'SELECT created_by FROM fg_containers WHERE id = ?', d.lot.container_id))?.created_by : null, d.lot.result_signed_by, d.lot.hold_decided_by, d.lot.released_by, d.lot.dispo_by, d.lot.dispo_approved_by,
       ...d.pallets.map((p) => p.inspected_by), ...d.sortRows.map((r) => r.sorted_by), ...d.checks.map((x) => x.checked_by)].filter(Boolean));
     const users = ids.size ? await all(c.env.DB, `SELECT id, name, role FROM users WHERE id IN (${[...ids].map(() => '?').join(',')})`, ...ids) : [];
-    return c.json({ ...view(d), history, users: Object.fromEntries(users.map((x) => [x.id, x.name])) });
+    const container = d.lot.container_id ? containerRow(await one(c.env.DB, 'SELECT * FROM fg_containers WHERE id = ?', d.lot.container_id)) : null;
+    const chist = container ? await all(c.env.DB, "SELECT id, ts, user_id, user_name, action, new_json, reason FROM audit_log WHERE entity = 'fg_container' AND entity_id = ? ORDER BY id", String(container.id)) : [];
+    return c.json({ ...view(d), container, history: [...chist, ...history], users: Object.fromEntries(users.map((x) => [x.id, x.name])) });
   });
 
   // ---------- steps 2-4: per-pallet sampling ----------
@@ -275,8 +379,8 @@ export function registerFg(app, h) {
     if (packsIn > left) fail(400, `พาเลท ${pallet.pallet_no} คัดได้อีก ${left} ซอง (บันทึก ${packsIn} ซอง เกิน)`);
     const u = c.get('user');
     const hhmm = (x) => (/^\d{1,2}[:.]\d{2}$/.test(String(x || '').trim()) ? String(x).trim().replace('.', ':') : null);
-    const stmts = [db.prepare(`INSERT INTO fg_sort_rows (lot_id, pallet_id, packs_in, packs_pass, packs_reject, reject_codes, sorted_by, started, finished)
-      VALUES (?,?,?,?,?,?,?,?,?)`).bind(d.lot.id, pallet.id, packsIn, pass, reject, JSON.stringify(codes), u.id, hhmm(b.started), hhmm(b.finished)),
+    const stmts = [db.prepare(`INSERT INTO fg_sort_rows (lot_id, pallet_id, packs_in, packs_pass, packs_reject, reject_codes, sorted_by, started, finished, work_date)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).bind(d.lot.id, pallet.id, packsIn, pass, reject, JSON.stringify(codes), u.id, hhmm(b.started), hhmm(b.finished), R.workDate()),
       auditStmt(c, d.lot.id, 'บันทึกการคัด', { pallet_no: pallet.pallet_no, packs_in: packsIn, pass, reject, codes })];
     const crit = codes.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev));
     if (crit.length) {

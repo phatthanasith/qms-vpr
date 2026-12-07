@@ -39,25 +39,37 @@ function wireSteppers(root, onChange) {
   });
 }
 
-// ---------- home: all lots ----------
-PAGES['#/fg'] = async () => {
-  const f = sessionStorage.fgFilter || 'open';
-  const d = await api('/fg/lots?filter=' + f);
-  const s = d.summary;
-  const card = (n, label, cls) => `<div class="fg-card ${cls}"><div class="n mono">${n}</div><div>${label}</div></div>`;
-  const maxQ = Math.max(1, ...d.topDefects.map((x) => x.qty));
-  const lots = d.lots.map((l) => `<a class="fg-lot" href="#/fg/lot?id=${l.id}">
+// ---------- home: containers being received + lot lists ----------
+const lotCard = (l, href = `#/fg/lot?id=${l.id}`) => `<a class="fg-lot" href="${href}">
       <div class="row space"><div class="row">${stPill(l.status)} ${chip(l.lot_result)} ${l.lot_result === 'PC' && !l.result_signed_by ? '<span class="fg-tag warn">รอลงนาม</span>' : ''} ${l.strict_mode ? '<span class="fg-tag strict">เข้มงวด</span>' : ''}</div>
       <span class="muted mono">${fmtDate(l.created_at)}</span></div>
       <div class="t">${esc(l.product_name)} ${l.product_code ? mono(l.product_code) : ''}</div>
       <div class="muted">Lot ${mono(l.lot_no)} · ตู้ ${mono(l.container_no)} · ${esc(l.supplier)}</div>
-      <div class="muted">${l.pallet_count} พาเลท · รอสุ่ม <b class="mono">${l.pending_count}</b></div></a>`).join('') || '<div class="card muted">ไม่มี Lot ในรายการนี้</div>';
+      <div class="muted">${l.pallet_count} พาเลท · รอสุ่ม <b class="mono">${l.pending_count}</b>${l.sorted_packs ? ` · คัดแล้ว <b class="mono">${num(l.sorted_packs)}</b> ซอง` : ''}</div></a>`;
+// packs to sort in a lot = received − opened samples (list rows carry no pallet detail)
+const lotToSort = (l) => l.total_cartons * l.packs_per_carton - l.n_opened;
+const pbar = (pct, label = '') => `<div class="fg-prog"><div style="width:${Math.min(100, Math.max(0, pct))}%"></div><span>${label || pct + '%'}</span></div>`;
+const contCard = (x) => {
+  const st = x.lots.length ? x.lots.map((l) => `<span class="fg-mini">${stPill(l.status)} ${chip(l.lot_result)} <span class="mono">${esc(l.lot_no)}</span></span>`).join('') : '<span class="fg-tag warn">ยังไม่มีรายการ FG/Lot</span>';
+  return `<a class="fg-lot" href="#/fg/container?id=${x.id}"><div class="row space"><div class="row"><b class="mono" style="font-size:16px">${esc(x.container_no)}</b>
+      ${x.hold_reason ? chip('H') : ''} ${x.strict_mode ? '<span class="fg-tag strict">เข้มงวด</span>' : ''}</div><span class="muted mono">${fmtDate(x.received_on)}</span></div>
+    <div class="muted">ซีล ${mono(x.seal_no)} · ${esc(x.supplier)} · ${x.lots.length} รายการ FG/Lot</div><div class="fg-minis">${st}</div></a>`;
+};
+PAGES['#/fg'] = async () => {
+  const f = sessionStorage.fgFilter || 'open';
+  const d = await api('/fg/lots?filter=' + (f === 'open' ? 'hold' : f));
+  const conts = f === 'open' ? (await api('/fg/containers?filter=open')).containers : null;
+  const s = d.summary;
+  const card = (n, label, cls, href, attrs = '') => `<a class="fg-card ${cls}" href="${href}" ${attrs}><div class="n mono">${n}</div><div>${label}</div></a>`;
+  const maxQ = Math.max(1, ...d.topDefects.map((x) => x.qty));
+  const list = conts ? (conts.map(contCard).join('') || '<div class="card muted">ไม่มีตู้ที่ค้างอยู่</div>')
+    : d.lots.map((l) => lotCard(l)).join('') || '<div class="card muted">ไม่มี Lot ในรายการนี้</div>';
   return `<div class="fgx"><div class="row space"><div><h1>ตรวจรับและคัดสินค้าสำเร็จรูป (FG) นำเข้า</h1>
-      <div class="sub">FO-VPR-WH-01 ส่วน ก/ข · FO-VPR-WH-02 · SOP-VPR-WH-01 · WI-VPR-WH-01/02 · SD-VPR-WH-01 Rev.00</div></div>
+      <div class="sub">ตรวจรับตู้ (ครั้งเดียวต่อตู้) → เพิ่ม FG/Lot → สุ่มรายพาเลททีละ Lot → คัด 100% รายวัน → ปล่อยทีละ Lot</div></div>
       ${isWorker() ? '<a class="fg-btn primary" href="#/fg/new">+ ตรวจรับตู้ใหม่</a>' : ''}</div>
-    <div class="fg-cards">${card(s.hold, 'Hold รอตัดสิน', 'h')}${card(s.pcUnsigned, 'PC รอลงนาม', 'pc')}${card(s.receiving, 'กำลังตรวจรับ', 'r')}${card(s.sorting, 'กำลังคัด / รอปล่อย', 's')}</div>
-    <div class="fg-filter">${[['open', 'งานค้าง'], ['hold', 'Hold'], ['released', 'ปล่อยแล้ว'], ['all', 'ทั้งหมด']].map(([k, t]) => `<button class="${f === k ? 'on' : ''}" data-ff="${k}">${t}</button>`).join('')}</div>
-    <div class="fg-home"><div class="fg-lots">${lots}</div>
+    <div class="fg-cards">${card(s.hold, 'Hold รอตัดสิน', 'h', '#/fg', 'data-fgtab="hold"')}${card(s.pcUnsigned, 'PC รอลงนาม', 'pc', '#/fg')}${card(s.receiving, 'กำลังตรวจรับ / สุ่ม', 'r', '#/fg')}${card(s.sortQueue, 'รอคัด / กำลังคัด', 's', '#/fg/sort')}</div>
+    <div class="fg-filter">${[['open', 'ตู้ที่ค้าง'], ['hold', 'Lot ที่ Hold'], ['released', 'ปล่อยแล้ว'], ['all', 'Lot ทั้งหมด']].map(([k, t]) => `<button class="${f === k ? 'on' : ''}" data-ff="${k}">${t}</button>`).join('')}</div>
+    <div class="fg-home"><div class="fg-lots">${list}</div>
       <aside class="card"><h2 style="margin-top:0">ตำหนิที่พบบ่อย 90 วัน</h2>${d.topDefects.map((x) => `<div class="fg-bar"><span class="mono">${esc(x.code)}</span>
         <div class="b"><div class="${sevCls(x.code)}" style="width:${(x.qty / maxQ) * 100}%"></div></div><span class="mono">${x.qty}</span></div>`).join('') || '<div class="muted">ยังไม่มีข้อมูล</div>'}
         <p class="muted" style="font-size:12px">แดง = C (Critical) · เหลือง = M (Major) · เทา = m (Minor)</p></aside></div>
@@ -67,52 +79,128 @@ PAGES['#/fg'].bind = (root) => {
   $$('[data-ff]', root).forEach((b) => (b.onclick = () => { sessionStorage.fgFilter = b.dataset.ff; route(); }));
 };
 
-// ---------- step 1: container check (create lot) — FO-VPR-WH-01 part A, sections 1-4 ----------
-const NEW = { checks: {}, strict: false, photos: {}, countOk: null, shelfOk: null, minPct: R.DEFAULT_MIN_REMAINING_PCT };
+// ---------- step 1: container check, once per container — FO-VPR-WH-01 part A sections 1, 2 (docs) and 4 ----------
+const NEW = { checks: {}, strict: false, photos: {}, countOk: null };
 const todayIso = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 const ckRow = (c) => `<div class="fg-chk" data-ck="${c.key}"><div>${esc(c.label)}<div class="muted" style="font-size:12px">${esc(c.ref)} · ไม่ผ่าน → ${
-  c.fail === 'HOLD' ? '<b style="color:#B42B32">Hold ทั้ง Lot แจ้ง Head of Technical</b>' : c.fail === 'DOCS' ? '<b style="color:#B42B32">Hold รอเอกสาร</b>' : 'ตรวจแบบเข้มงวด'}</div></div>
+  c.fail === 'HOLD' ? `<b style="color:#B42B32">Hold ${R.isItemCheck(c.key) ? 'Lot นี้' : 'ทุก Lot ในตู้'} แจ้ง Head of Technical</b>` : c.fail === 'DOCS' ? '<b style="color:#B42B32">Hold รอเอกสาร</b>' : 'ตรวจแบบเข้มงวด'}</div></div>
   <div class="fg-pf"><button type="button" data-ckv="1">ผ่าน</button><button type="button" data-ckv="0">ไม่ผ่าน</button>${c.na ? '<button type="button" data-ckv="na">ไม่กำหนด</button>' : ''}</div></div>`;
+// pass/fail buttons of a check list held in state.checks
+function wireChecks(root, state, after) {
+  $$('[data-ck]', root).forEach((row) => $$('[data-ckv]', row).forEach((b) => (b.onclick = () => {
+    state.checks[row.dataset.ck] = b.dataset.ckv === 'na' ? 'na' : b.dataset.ckv === '1';
+    $$('[data-ckv]', row).forEach((x) => x.classList.toggle('on', x === b)); row.classList.toggle('bad', b.dataset.ckv === '0');
+    after();
+  })));
+}
+const fld = (name, label, attrs = '') => `<label>${label}<input name="${name}" ${attrs}></label>`;
 PAGES['#/fg/new'] = async () => {
   if (!isWorker()) return '<div class="alert red">เฉพาะพนักงาน QC หัวหน้า QC และ Head of Technical</div>';
-  Object.assign(NEW, { checks: {}, strict: false, photos: {}, countOk: null, shelfOk: null });
-  try { NEW.minPct = (await api('/fg/config')).minRemainingPct; } catch { /* default */ }
-  const f = (name, label, attrs = '') => `<label>${label}<input name="${name}" ${attrs}></label>`;
-  const sec = (no) => R.CONTAINER_CHECKS.filter((c) => c.sec === no).map(ckRow).join('');
-  return `<div class="fgx"><a href="#/fg" class="muted">← Lot ทั้งหมด</a><h1>① ตรวจรับตู้ใหม่ (FO-VPR-WH-01 ส่วน ก)</h1>
-  <p class="muted">1 ใบต่อ 1 ตู้ · ตู้ที่มีหลายรายการ/หลาย Lot ให้บันทึกทีละ Lot โดยใช้เลขตู้เดียวกัน ใบพิมพ์ส่วน ก จะรวมทุก Lot ของตู้นั้น</p>
+  Object.assign(NEW, { checks: {}, strict: false, photos: {}, countOk: null });
+  const only = (sec) => R.CONTAINER_ONLY_CHECKS.filter((c) => c.sec === sec).map(ckRow).join('');
+  return `<div class="fgx"><a href="#/fg" class="muted">← ตู้ทั้งหมด</a><h1>① ตรวจรับตู้ใหม่ (FO-VPR-WH-01 ส่วน ก)</h1>
+  <p class="muted">ตรวจตู้ครั้งเดียวต่อ 1 ตู้ · บันทึกแล้วจึงเพิ่มรายการ FG / Lot การผลิตในตู้ทีละรายการ (ฉลาก อย. สารก่อภูมิแพ้ ตรวจรายสินค้า · อายุคงเหลือตรวจราย Lot)</p>
   <form id="fgnew" class="fg-form" autocomplete="off">
     <div class="card"><h2>1. ข้อมูลตู้คอนเทนเนอร์</h2><div class="fg-grid">
-      ${f('received_on', 'วันที่รับสินค้า *', `type="date" required value="${todayIso()}"`)}${f('arrived', 'ตู้ถึง (เวลา)', 'type="time"')}${f('unload_start', 'เริ่มลง', 'type="time"')}${f('unload_end', 'ลงเสร็จ', 'type="time"')}
-      ${f('container_no', 'Container No. *', 'required class="mono"')}
+      ${fld('received_on', 'วันที่รับสินค้า *', `type="date" required value="${todayIso()}"`)}${fld('arrived', 'ตู้ถึง (เวลา)', 'type="time"')}${fld('unload_start', 'เริ่มลง', 'type="time"')}${fld('unload_end', 'ลงเสร็จ', 'type="time"')}
+      ${fld('container_no', 'Container No. *', 'required class="mono"')}
       <label>ประเภทตู้<select name="container_type"><option value=""></option>${R.CONTAINER_TYPES.map((t) => `<option>${t}</option>`).join('')}</select></label>
-      ${f('ci_no', 'CI / PI No.', 'class="mono"')}${f('po_no', 'เลขที่ PO', 'class="mono"')}${f('seal_no', 'Seal No. *', 'required class="mono"')}
-      ${f('container_temp_c', 'อุณหภูมิในตู้ °C', 'inputmode="decimal" class="mono"')}</div>
-      <div class="fg-sec"><h3>รูปถ่าย (บังคับหน้าตู้และซีล)</h3><div class="row">${[['front', 'หน้าตู้'], ['seal', 'ซีล'], ['inside', 'ภายในตู้']].map(([k, t]) => `<label class="fg-switch"><input type="checkbox" data-photo="${k}"> ${t}</label>`).join('')}</div></div>
-      ${sec(1)}</div>
-    <div class="card"><h2>2. ตรวจเอกสารนำเข้าและฉลากภาษาไทย (OPRP-1)</h2>${sec(2)}
-      <p class="muted" style="font-size:12px">ไม่ผ่านข้อ 2–5 → ติดป้าย Hold ทั้ง Lot และแจ้ง Head of Technical ทันที · ไม่ผ่านข้อ 1 หรือ 6 → Hold รอเอกสาร</p></div>
-    <div class="card"><h2>3. รายการ Lot อายุคงเหลือ และเลขใบควบคุมพาเลท (OPRP-2)</h2><div class="fg-grid">
-      ${f('product_name', 'รายการสินค้า *', 'required')}${f('product_code', 'รหัสสินค้า (ตรงกับ SKU ในข้อมูลหลัก)', 'class="mono"')}${f('lot_no', 'เลข Lot *', 'required class="mono"')}
-      ${f('supplier', 'ผู้ผลิต *', 'required')}${f('mfd', 'MFD', 'type="date"')}${f('bbf', 'BBF', 'type="date"')}
-      ${f('pallet_tags', 'เลขใบควบคุมพาเลท (ตั้งแต่–ถึง)', 'class="mono" placeholder="P001–P040"')}</div>
-      <div id="fgshelf"></div></div>
-    <div class="card"><h2>ขนาด Lot (สำหรับแผนการสุ่ม ส่วน ข)</h2><div class="fg-grid">
-      <label>จำนวนซองต่อลัง *${stepper('packs_per_carton', 48, 1)}</label>
-      <label>จำนวนลังทั้ง Lot *${stepper('total_cartons', 0, 0)}</label>
-      <label>ลังต่อพาเลท *${stepper('cartons_per_pallet', 40, 1)}<div class="row" style="margin-top:6px">${R.CARTONS_PER_PALLET_PRESETS.map((n) => `<button type="button" class="fg-btn sm" data-cpp="${n}">${n}</button>`).join('')}</div></label>
-    </div><div id="fgprev" class="fg-prev"></div></div>
-    <div class="card"><h2>4. ตรวจนับและสภาพลัง</h2>
+      ${fld('ci_no', 'CI / PI No.', 'class="mono"')}${fld('po_no', 'เลขที่ PO', 'class="mono"')}${fld('seal_no', 'Seal No. *', 'required class="mono"')}
+      ${fld('supplier', 'ผู้ผลิต / ผู้ส่งออก *', 'required')}${fld('container_temp_c', 'อุณหภูมิในตู้ °C', 'inputmode="decimal" class="mono"')}</div>
+      <div class="fg-sec"><h3>รูปถ่าย (บังคับหน้าตู้และซีล)</h3><div class="row">${[['front', 'หน้าตู้'], ['seal', 'ซีล'], ['inside', 'ภายในตู้']].map(([k, t]) => `<label class="fg-switch"><input type="checkbox" data-cphoto="${k}"> ${t}</label>`).join('')}</div></div>
+      ${only(1)}</div>
+    <div class="card"><h2>2. เอกสารนำเข้าของทั้งตู้</h2>${only(2)}
+      <p class="muted" style="font-size:12px">ใบอนุญาต/อย. ฉลากไทย สารก่อภูมิแพ้ และ COA ตรวจตอนเพิ่มรายการ FG/Lot แต่ละรายการ</p></div>
+    <div class="card"><h2>4. ตรวจนับและสภาพลัง (ทั้งตู้)</h2>
       <div class="fg-chk" id="fgcount"><div>จำนวนลังรวมเทียบ Packing List<div class="muted" style="font-size:12px">ไม่ตรง → แจ้งจัดซื้อ บันทึกส่วนต่าง</div></div>
         <div class="fg-pf"><button type="button" data-cnt="1">ตรง</button><button type="button" data-cnt="0">ไม่ตรง</button></div></div>
       <div class="fg-grid"><label>ส่วนต่าง (ลัง)<input name="count_diff" inputmode="numeric" class="mono"></label>
         <label>ลังเปียก / ฉีก / บุบ (ลัง)<input name="damaged_cartons" inputmode="numeric" class="mono" value="0"></label></div>
       <p class="muted" style="font-size:12px">ลังเสียหาย → แยกออก ติดป้าย Hold ตรวจทุกซองในลังนั้น (SOP-VPR-WH-01 ข้อ 7.4)</p>
-      <label class="fg-switch"><input type="checkbox" id="fgstrict"> ตรวจแบบเข้มงวด</label>
+      <label class="fg-switch"><input type="checkbox" id="fgstrict"> ตรวจแบบเข้มงวดทั้งตู้</label>
       <div id="fgout"></div>
       <label>ความเห็น / ปัญหา<textarea name="container_note"></textarea></label></div>
-    <button class="fg-btn primary wide">บันทึก สร้าง Lot และแผนการสุ่ม</button></form></div>`;
+    <button class="fg-btn primary wide">บันทึกใบตรวจตู้ แล้วเพิ่มรายการ FG / Lot</button></form></div>`;
 };
+PAGES['#/fg/new'].bind = (root) => {
+  const form = $('#fgnew', root); if (!form) return;
+  const out = () => {
+    const el = $('#fgout', root); const n = R.CONTAINER_ONLY_CHECKS.length;
+    const done = R.CONTAINER_ONLY_CHECKS.filter((c) => NEW.checks[c.key] !== undefined).length;
+    if (done < n) { el.innerHTML = `<div class="muted">ตรวจแล้ว ${done}/${n} ข้อ</div>`; return; }
+    const o = R.containerOnlyOutcome(NEW.checks);
+    el.innerHTML = o.hold ? `<div class="alert red">${chip('H')} ${esc(o.reason)} → ทุก Lot ในตู้จะถูก Hold</div>`
+      : o.strict ? `<div class="alert amber">${esc(o.strictReason)}</div>` : '<div class="alert green">ตู้ผ่าน ลงสินค้าเข้า Q19 แล้วเพิ่มรายการ FG / Lot</div>';
+  };
+  wireChecks(root, NEW, out);
+  $$('[data-cphoto]', root).forEach((x) => (x.onchange = () => { NEW.photos[x.dataset.cphoto] = x.checked; }));
+  $$('[data-cnt]', root).forEach((b) => (b.onclick = () => { NEW.countOk = b.dataset.cnt === '1'; $$('[data-cnt]', root).forEach((x) => x.classList.toggle('on', x === b)); }));
+  $('#fgstrict', root).onchange = (e) => { NEW.strict = e.target.checked; };
+  out();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = formData(form);
+    const info = { container_type: fd.container_type, arrived: fd.arrived, unload_start: fd.unload_start, unload_end: fd.unload_end, ci_no: fd.ci_no, po_no: fd.po_no,
+      photos: NEW.photos, count_ok: NEW.countOk, count_diff: fd.count_diff, damaged_cartons: fd.damaged_cartons };
+    try {
+      const r = await api('/fg/containers', { body: { ...fd, checks: NEW.checks, strict_mode: NEW.strict, info } });
+      toast(`บันทึกใบตรวจตู้ ${r.container.container_no} แล้ว เพิ่มรายการ FG / Lot ต่อได้เลย`); location.hash = `#/fg/container?id=${r.container.id}`;
+    } catch (err) { toast(err.message, true); }
+  };
+};
+
+// ---------- container page: header + FG/Lot lines + add-lot form (part A sections 2-3, plan of part B) ----------
+let CONT = null;
+const ADD = { checks: {}, strict: false, shelfOk: null, minPct: R.DEFAULT_MIN_REMAINING_PCT, open: false };
+function contHeader(cont, users = {}) {
+  const ck = R.CONTAINER_ONLY_CHECKS.map((c) => { const v = cont.checks[c.key]; return `<span class="fg-ck ${v === true ? 'ok' : 'bad'}" title="${esc(c.label)}">${v ? '✔' : '✘'} ${esc(c.label)}</span>`; }).join('');
+  const i = cont.info || {};
+  const infoTxt = [i.container_type && `ตู้ ${i.container_type}`, i.ci_no && `CI/PI ${i.ci_no}`, i.po_no && `PO ${i.po_no}`,
+    i.count_ok === false ? `จำนวนลังไม่ตรง Packing List ${i.count_diff ?? ''} ลัง` : i.count_ok ? 'จำนวนลังตรง Packing List' : '',
+    i.damaged_cartons ? `ลังเสียหาย ${i.damaged_cartons} ลัง (แยก Hold ตรวจทุกซอง)` : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="card"><h2 style="margin-top:0">ใบตรวจตู้ ${mono(cont.container_no)} (ส่วน ก ข้อ 1, 2, 4)</h2>
+    <div class="fg-meta">ซีล ${mono(cont.seal_no)} · ${esc(cont.supplier)} · รับ ${mono(fmtDate(cont.received_on))} · อุณหภูมิ ${cont.temp_c ?? '-'} °C</div>
+    <div class="row" style="margin-top:6px">${ck}</div>${infoTxt ? `<div style="margin-top:6px">${infoTxt}</div>` : ''}
+    ${cont.hold_reason ? `<div class="alert red" style="margin-top:6px">${chip('H')} ${esc(cont.hold_reason)} → ทุก Lot ในตู้ถูก Hold</div>` : ''}
+    ${cont.strict_reason ? `<div class="alert amber" style="margin-top:6px">${esc(cont.strict_reason)}</div>` : ''}
+    <div class="muted" style="margin-top:6px">${esc(cont.note || '')} บันทึกโดย ${esc(users[cont.created_by] || '')} ${fmtDT(cont.created_at)}</div></div>`;
+}
+PAGES['#/fg/container'] = async () => {
+  const id = lotIdFromHash();
+  CONT = await api(`/fg/containers/${id}`);
+  if (ADD.cid !== id) Object.assign(ADD, { cid: id, checks: {}, strict: false, shelfOk: null, open: !CONT.lots.length });
+  try { ADD.minPct = (await api('/fg/config')).minRemainingPct; } catch { /* default */ }
+  const { container: cont, lots } = CONT;
+  const canAdd = isWorker();
+  const lotsHtml = lots.map((l) => lotCard(l)).join('') || '<div class="card muted">ยังไม่มีรายการ FG / Lot ในตู้นี้</div>';
+  const totalCartons = lots.reduce((a, l) => a + l.total_cartons, 0);
+  return `<div class="fgx"><a href="#/fg" class="muted">← ตู้ทั้งหมด</a>
+    <div class="row space"><h1>ตู้ ${mono(cont.container_no)}</h1><div class="row noprint"><span class="muted">พิมพ์ A4:</span><button class="fg-btn sm" id="fgprta">FO-VPR-WH-01 ส่วน ก (ทั้งตู้)</button></div></div>
+    ${contHeader(cont, CONT.users || {})}
+    <div class="card"><div class="row space"><h2 style="margin:0">3. รายการ FG / Lot ในตู้ (${lots.length} รายการ · ${num(totalCartons)} ลัง)</h2>
+      ${canAdd && !ADD.open ? '<button class="fg-btn primary" id="fgaddopen">+ เพิ่มรายการ FG / Lot</button>' : ''}</div>
+      <div class="fg-lots" style="margin-top:10px">${lotsHtml}</div></div>
+    ${canAdd && ADD.open ? addLotForm(cont) : ''}</div>`;
+};
+function addLotForm(cont) {
+  return `<form id="fgadd" class="fg-form" autocomplete="off">
+    <div class="card"><h2>เพิ่มรายการ FG / Lot การผลิต</h2>
+      <p class="muted">1 รายการ = 1 สินค้า × 1 Lot การผลิต · สินค้าเดียวกันหลาย Lot ให้เพิ่มทีละ Lot · แต่ละ Lot มีแผนการสุ่ม (ส่วน ข) ผลตัดสิน และการปล่อยของตัวเอง</p>
+      <div class="fg-grid">
+      ${fld('product_name', 'รายการสินค้า *', 'required')}${fld('product_code', 'รหัสสินค้า (ตรงกับ SKU ในข้อมูลหลัก)', 'class="mono"')}${fld('lot_no', 'เลข Lot *', 'required class="mono"')}
+      ${fld('supplier', 'ผู้ผลิต', `value="${esc(cont.supplier)}"`)}${fld('mfd', 'MFD', 'type="date"')}${fld('bbf', 'BBF', 'type="date"')}
+      ${fld('pallet_tags', 'เลขใบควบคุมพาเลท (ตั้งแต่–ถึง)', 'class="mono" placeholder="P001–P040"')}</div>
+      <div id="fgshelf"></div></div>
+    <div class="card"><h2>2. ฉลากภาษาไทยและเอกสารของสินค้านี้ (OPRP-1)</h2>${R.ITEM_CHECKS.map(ckRow).join('')}</div>
+    <div class="card"><h2>ขนาด Lot (สำหรับแผนการสุ่ม ส่วน ข)</h2><div class="fg-grid">
+      <label>จำนวนซองต่อลัง *${stepper('packs_per_carton', 48, 1)}</label>
+      <label>จำนวนลังทั้ง Lot *${stepper('total_cartons', 0, 0)}</label>
+      <label>ลังต่อพาเลท *${stepper('cartons_per_pallet', 40, 1)}<div class="row" style="margin-top:6px">${R.CARTONS_PER_PALLET_PRESETS.map((n) => `<button type="button" class="fg-btn sm" data-cpp="${n}">${n}</button>`).join('')}</div></label>
+    </div><div id="fgprev" class="fg-prev"></div>
+      <label class="fg-switch"><input type="checkbox" id="fgstrict" ${cont.strict_mode ? 'checked disabled' : ''}> ตรวจแบบเข้มงวด${cont.strict_mode ? ' (ตามผลตรวจตู้)' : ''}</label>
+      <div id="fgout"></div><label>หมายเหตุ<textarea name="lot_note"></textarea></label></div>
+    <div class="row"><button class="fg-btn primary">บันทึกรายการ และสร้างแผนการสุ่ม</button>${CONT.lots.length ? '<button type="button" class="fg-btn" id="fgaddcancel">ยกเลิก</button>' : ''}</div></form>`;
+}
 function newValues(root) {
   const g = (k) => parseInt($(`[data-num="${k}"]`, root)?.value, 10) || 0;
   return { packs_per_carton: g('packs_per_carton'), total_cartons: g('total_cartons'), cartons_per_pallet: g('cartons_per_pallet') };
@@ -130,53 +218,51 @@ function renderPreview(root) {
     <div><small>Re ไม่เปิด Ma/Mi · เปิด Ma/Mi</small><b class="mono">${p.re.uMa}/${p.re.uMi} · ${p.re.oMa}/${p.re.oMi}</b></div></div>`;
 }
 function shelfNow(root) {
-  const fd = formData($('#fgnew', root));
-  return R.remainingLife(fd.mfd, fd.bbf, fd.received_on, NEW.minPct);
+  const fd = formData($('#fgadd', root));
+  return R.remainingLife(fd.mfd, fd.bbf, CONT.container.received_on, ADD.minPct);
 }
 function renderShelf(root) {
   const el = $('#fgshelf', root); const sh = shelfNow(root);
   if (sh?.error) { el.innerHTML = `<div class="alert red">${esc(sh.error)}</div>`; return; }
   if (sh) {
-    el.innerHTML = `<div class="alert ${sh.ok ? 'green' : 'red'}">Shelf life ${sh.months} เดือน (${sh.totalDays} วัน) · คงเหลือ <b>${sh.leftDays}</b> วัน (${sh.pct}%) · เกณฑ์ ≥ ${NEW.minPct}% = ${sh.minDays} วัน →
-      <b>${sh.ok ? 'ผ่าน' : 'ไม่ถึงเกณฑ์ → Hold รอ Head of Technical ตัดสิน'}</b></div>`;
+    el.innerHTML = `<div class="alert ${sh.ok ? 'green' : 'red'}">Shelf life ${sh.months} เดือน (${sh.totalDays} วัน) · คงเหลือ ณ วันรับตู้ <b>${sh.leftDays}</b> วัน (${sh.pct}%) · เกณฑ์ ≥ ${ADD.minPct}% = ${sh.minDays} วัน →
+      <b>${sh.ok ? 'ผ่าน' : 'ไม่ถึงเกณฑ์ → Hold Lot นี้ รอ Head of Technical ตัดสิน'}</b></div>`;
     return;
   }
-  el.innerHTML = `<div class="fg-chk"><div>คงเหลือ ≥ ${NEW.minPct}% ของ Shelf life (ไม่มี MFD/BBF ให้ตรวจเอง)<div class="muted" style="font-size:12px">คงเหลือ (วัน) = BBF − วันรับ · ไม่ถึงเกณฑ์ → Hold</div></div>
-    <div class="fg-pf"><button type="button" data-shelf="1" class="${NEW.shelfOk === true ? 'on' : ''}">ใช่</button><button type="button" data-shelf="0" class="${NEW.shelfOk === false ? 'on' : ''}">ไม่</button></div></div>`;
+  el.innerHTML = `<div class="fg-chk"><div>คงเหลือ ≥ ${ADD.minPct}% ของ Shelf life (ไม่มี MFD/BBF ให้ตรวจเอง)<div class="muted" style="font-size:12px">คงเหลือ (วัน) = BBF − วันรับ · ไม่ถึงเกณฑ์ → Hold</div></div>
+    <div class="fg-pf"><button type="button" data-shelf="1" class="${ADD.shelfOk === true ? 'on' : ''}">ใช่</button><button type="button" data-shelf="0" class="${ADD.shelfOk === false ? 'on' : ''}">ไม่</button></div></div>`;
 }
 function renderOutcome(root) {
-  const el = $('#fgout', root); const vals = R.CONTAINER_CHECKS.map((c) => NEW.checks[c.key]);
+  const el = $('#fgout', root); const vals = R.ITEM_CHECKS.map((c) => ADD.checks[c.key]);
   const done = vals.filter((x) => x !== undefined).length;
-  const sh = shelfNow(root) || (NEW.shelfOk === null ? null : NEW.shelfOk);
+  const sh = shelfNow(root) || (ADD.shelfOk === null ? null : ADD.shelfOk);
   if (done < vals.length || sh === null || sh?.error) { el.innerHTML = `<div class="muted">ตรวจแล้ว ${done}/${vals.length} ข้อ${sh === null ? ' · ยังไม่ได้ตรวจอายุคงเหลือ' : ''}</div>`; return; }
-  let o; try { o = R.containerOutcome(NEW.checks, sh); } catch (e) { el.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
-  el.innerHTML = o.hold ? `<div class="alert red">${chip('H')} ${esc(o.reason)} → Lot จะถูก Hold ทันที</div>`
-    : o.strict ? `<div class="alert amber">${esc(o.strictReason)}</div>` : '<div class="alert green">สรุป: ผ่าน ลงสินค้าเข้า Q19 และสุ่มรายพาเลท (ส่วน ข)</div>';
+  let o; try { o = R.containerOutcome({ ...CONT.container.checks, ...ADD.checks }, sh); } catch (e) { el.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  el.innerHTML = o.hold ? `<div class="alert red">${chip('H')} ${esc(o.reason)} → Lot นี้จะถูก Hold ทันที</div>`
+    : o.strict ? `<div class="alert amber">${esc(o.strictReason)}</div>` : '<div class="alert green">สรุป: ผ่าน สุ่มรายพาเลท (ส่วน ข) ได้เลย</div>';
 }
-PAGES['#/fg/new'].bind = (root) => {
-  const form = $('#fgnew', root); if (!form) return;
+PAGES['#/fg/container'].bind = (root) => {
+  $('#fgprta', root).onclick = () => printContainerA(CONT.container, CONT.lots, CONT.users || {});
+  const op = $('#fgaddopen', root); if (op) op.onclick = () => { ADD.open = true; route().then(() => $('#fgadd')?.scrollIntoView({ behavior: 'smooth' })); };
+  const form = $('#fgadd', root); if (!form) return;
+  const cancel = $('#fgaddcancel', root); if (cancel) cancel.onclick = () => { ADD.open = false; route(); };
   const refresh = () => { renderShelf(root); renderOutcome(root); };
   wireSteppers(form, () => renderPreview(root));
   $$('[data-cpp]', root).forEach((b) => (b.onclick = () => { $('[data-num="cartons_per_pallet"]', root).value = b.dataset.cpp; renderPreview(root); }));
-  $$('[data-ck]', root).forEach((row) => $$('[data-ckv]', row).forEach((b) => (b.onclick = () => {
-    NEW.checks[row.dataset.ck] = b.dataset.ckv === 'na' ? 'na' : b.dataset.ckv === '1';
-    $$('[data-ckv]', row).forEach((x) => x.classList.toggle('on', x === b)); row.classList.toggle('bad', b.dataset.ckv === '0');
-    renderOutcome(root);
-  })));
-  $$('[data-photo]', root).forEach((x) => (x.onchange = () => { NEW.photos[x.dataset.photo] = x.checked; }));
-  $$('[data-cnt]', root).forEach((b) => (b.onclick = () => { NEW.countOk = b.dataset.cnt === '1'; $$('[data-cnt]', root).forEach((x) => x.classList.toggle('on', x === b)); }));
-  $('#fgshelf', root).addEventListener('click', (e) => { const b = e.target.closest('[data-shelf]'); if (b) { NEW.shelfOk = b.dataset.shelf === '1'; refresh(); } });
-  ['mfd', 'bbf', 'received_on'].forEach((n) => { form.elements[n].oninput = refresh; form.elements[n].onchange = refresh; });
-  $('#fgstrict', root).onchange = (e) => { NEW.strict = e.target.checked; };
+  wireChecks(form, ADD, () => renderOutcome(root));
+  $('#fgshelf', root).addEventListener('click', (e) => { const b = e.target.closest('[data-shelf]'); if (b) { ADD.shelfOk = b.dataset.shelf === '1'; refresh(); } });
+  ['mfd', 'bbf'].forEach((n) => { form.elements[n].oninput = refresh; form.elements[n].onchange = refresh; });
+  $('#fgstrict', root).onchange = (e) => { ADD.strict = e.target.checked; };
   renderPreview(root); refresh();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = formData(form);
-    const info = { container_type: fd.container_type, arrived: fd.arrived, unload_start: fd.unload_start, unload_end: fd.unload_end, ci_no: fd.ci_no, po_no: fd.po_no,
-      photos: NEW.photos, count_ok: NEW.countOk, count_diff: fd.count_diff, damaged_cartons: fd.damaged_cartons, pallet_tags: fd.pallet_tags };
-    const body = { ...fd, ...newValues(root), checks: NEW.checks, strict_mode: NEW.strict, info, shelf_ok: NEW.shelfOk };
-    try { const r = await api('/fg/lots', { body }); toast(`สร้าง Lot ${r.lot.lot_no} และแผนการสุ่ม ${r.pallets.length} พาเลทแล้ว`); location.hash = `#/fg/lot?id=${r.lot.id}`; }
-    catch (err) { toast(err.message, true); }
+    const body = { ...fd, ...newValues(root), checks: ADD.checks, strict_mode: ADD.strict, shelf_ok: ADD.shelfOk };
+    try {
+      const r = await api(`/fg/containers/${CONT.container.id}/lots`, { body });
+      toast(`เพิ่ม ${r.lot.product_name} Lot ${r.lot.lot_no} และแผนการสุ่ม ${r.pallets.length} พาเลทแล้ว`);
+      Object.assign(ADD, { checks: {}, strict: false, shelfOk: null, open: false }); route();
+    } catch (err) { toast(err.message, true); }
   };
 };
 
@@ -185,13 +271,19 @@ let CUR = null; // last loaded lot view
 const PF = { pid: null, unopened: {}, opened: {}, tasted: null, note: '' };
 const userName = (id) => (id ? esc(CUR.users?.[id] || `#${id}`) : '');
 
-PAGES['#/fg/lot'] = async () => {
+async function loadLot() {
   const id = lotIdFromHash();
   CUR = await api(`/fg/lots/${id}`);
   const { lot } = CUR;
-  try { CUR.containerLots = (await api(`/fg/lots?container=${encodeURIComponent(lot.container_no)}`)).lots; } catch { CUR.containerLots = [lot]; }
+  const q = lot.container_id ? `container_id=${lot.container_id}` : `container=${encodeURIComponent(lot.container_no)}`;
+  try { CUR.containerLots = (await api(`/fg/lots?${q}`)).lots; } catch { CUR.containerLots = [lot]; }
   if (PF.lot !== id) Object.assign(PF, { lot: id, pid: null, unopened: {}, opened: {}, tasted: null, note: '' });
-  const tab = sessionStorage.fgTab || 'recv';
+  return lot;
+}
+const inSortStage = (lot) => lot.status === 'sorting' || lot.status === 'released' || CUR.sortRows.length > 0
+  || (lot.status === 'receiving' && !CUR.sortBlockers.length);
+function lotHead(back) {
+  const { lot } = CUR;
   const banners = [];
   if (lot.status === 'hold') {
     banners.push(`<div class="fg-banner hold"><div>${chip('H', true)}</div><div><b>Lot ถูก Hold</b><div>${esc(lot.hold_reason || '')}</div>
@@ -203,20 +295,66 @@ PAGES['#/fg/lot'] = async () => {
     banners.push(`<div class="fg-banner pc"><div>${chip('PC', true)}</div><div><b>ผล PC รอหัวหน้า QC ลงนาม</b><div>${esc(lot.result_reason || '')} · PC จาก Major = คัดเข้มงวด (สุ่มหลังคัดทุกตั้ง) · PC จาก Minor = คัดปกติ เน้นตำหนิที่พบ</div>
       ${isSigner() ? '<button class="fg-btn primary" id="fgsignpc">ลงนามผล PC</button>' : '<div class="muted">พนักงาน QC ลงนามไม่ได้</div>'}</div></div>`);
   }
-  const ev = CUR.ev;
-  return `<div class="fgx"><a href="#/fg" class="muted">← Lot ทั้งหมด</a>
+  const ev = CUR.ev; const pg = CUR.progress;
+  return `${back}
     <div class="fg-head card"><div><h1>${esc(lot.product_name)} ${lot.product_code ? mono(lot.product_code) : ''}</h1>
-      <div class="fg-meta">Lot ${mono(lot.lot_no)} · ตู้ ${mono(lot.container_no)} · ซีล ${mono(lot.seal_no)} · ${esc(lot.supplier)}<br>
+      <div class="fg-meta">Lot ${mono(lot.lot_no)} · ตู้ ${lot.container_id ? `<a href="#/fg/container?id=${lot.container_id}">${mono(lot.container_no)}</a>` : mono(lot.container_no)} · ซีล ${mono(lot.seal_no)} · ${esc(lot.supplier)}<br>
       MFD ${mono(fmtDate(lot.mfd) || '-')} · BBF ${mono(fmtDate(lot.bbf) || '-')} · ${mono(lot.total_cartons)} ลัง × ${mono(lot.packs_per_carton)} ซอง = <b class="mono">${num(lot.total_cartons * lot.packs_per_carton)}</b> ซอง · ${CUR.pallets.length} พาเลท</div></div>
       <div class="fg-result">${lot.lot_result ? chip(lot.lot_result, true) : '<span class="fg-chip big none">–</span>'}<div>${stPill(lot.status)}
-        ${lot.strict_mode ? '<span class="fg-tag strict">เข้มงวด</span>' : ''}<div class="muted" style="font-size:12px">สุ่มแล้ว ${ev.inspected}/${ev.total} พาเลท</div>
+        ${lot.strict_mode ? '<span class="fg-tag strict">เข้มงวด</span>' : ''}<div class="muted" style="font-size:12px">สุ่มแล้ว ${ev.inspected}/${ev.total} พาเลท${pg.sorted ? ` · คัดแล้ว ${pg.pct}%` : ''}</div>
         ${lot.status === 'released' ? `<div style="font-size:12px">ปล่อยโดย ${userName(lot.released_by)} ${fmtDT(lot.released_at)}</div>` : ''}</div></div></div>
     <div class="row noprint" style="margin-bottom:10px"><span class="muted">พิมพ์ A4:</span>
       <button class="fg-btn sm" data-prt="a">FO-VPR-WH-01 ส่วน ก</button><button class="fg-btn sm" data-prt="b">FO-VPR-WH-01 ส่วน ข</button>
       <button class="fg-btn sm" data-prt="c">FO-VPR-WH-02</button></div>
-    ${banners.join('')}
-    <div class="fg-filter">${[['recv', '① – ④ ตรวจรับ'], ['sort', '⑤ – ⑧ คัดและปล่อย'], ['hist', 'ประวัติ']].map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-ft="${k}">${t}</button>`).join('')}</div>
-    <div id="fgtab">${tab === 'sort' ? sortTab() : tab === 'hist' ? histTab() : recvTab()}</div></div>`;
+    ${banners.join('')}`;
+}
+// receiving side of one lot: part B sampling + history
+PAGES['#/fg/lot'] = async () => {
+  const lot = await loadLot();
+  const tab = sessionStorage.fgTab === 'hist' ? 'hist' : 'recv';
+  const back = lot.container_id ? `<a href="#/fg/container?id=${lot.container_id}" class="muted">← ตู้ ${esc(lot.container_no)}</a>` : '<a href="#/fg" class="muted">← ตู้ทั้งหมด</a>';
+  const toSort = inSortStage(lot) && lot.status !== 'rejected'
+    ? `<a class="fg-btn primary" href="#/fg/sort/lot?id=${lot.id}">✂ ${lot.status === 'released' ? 'ดูบันทึกคัดและปล่อย' : 'ไปหน้าคัด 100% / ปล่อย Lot นี้'}</a>` : '';
+  return `<div class="fgx">${lotHead(back)}
+    <div class="fg-filter">${[['recv', '①–④ ตรวจรับและสุ่ม'], ['hist', 'ประวัติ']].map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-ft="${k}">${t}</button>`).join('')}
+      <span class="sp"></span>${toSort}</div>
+    <div id="fgtab">${tab === 'hist' ? histTab() : recvTab()}</div></div>`;
+};
+
+// ---------- 100% sorting module (Q20/1): queue of lots ready to sort, multi-day sessions per lot ----------
+PAGES['#/fg/sort'] = async () => {
+  const d = await api('/fg/lots?filter=sort');
+  const today = R.workDate(new Date().toISOString());
+  const row = (l) => { const tot = lotToSort(l); const pct = tot ? Math.round((l.sorted_packs / tot) * 1000) / 10 : 0;
+    return `<a class="fg-lot" href="#/fg/sort/lot?id=${l.id}"><div class="row space"><div class="row">${chip(l.lot_result)} ${l.strict_mode ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : '<span class="fg-tag">คัดปกติ</span>'}
+        ${l.sorted_packs ? (l.last_sort_date === today ? '<span class="fg-tag ok">คัดวันนี้</span>' : '<span class="fg-tag warn">กำลังคัด (ค้างข้ามวัน)</span>') : '<span class="fg-tag">รอเริ่มคัด</span>'}</div>
+        <span class="muted mono">${l.last_sort_date ? 'คัดล่าสุด ' + fmtDate(l.last_sort_date) : ''}</span></div>
+      <div class="t">${esc(l.product_name)} ${l.product_code ? mono(l.product_code) : ''}</div>
+      <div class="muted">Lot ${mono(l.lot_no)} · ตู้ ${mono(l.container_no)} · ${l.pallet_count} พาเลท</div>
+      ${pbar(pct, `${num(l.sorted_packs)} / ${num(tot)} ซอง (${pct}%)`)}</a>`; };
+  const doing = d.lots.filter((l) => l.sorted_packs > 0), waiting = d.lots.filter((l) => !l.sorted_packs);
+  return `<div class="fgx"><h1>✂ คัด 100% (FO-VPR-WH-02)</h1>
+    <div class="sub">Lot ที่สุ่มครบทุกพาเลทแล้ว ผล P หรือ PC ที่ลงนามแล้ว · คัดได้หลายวันต่อ Lot บันทึกเป็นรอบรายพาเลท ระบบรวมยอดรายวันและยอดสะสมให้ · ปล่อยเข้า Q20 ทีละ Lot เมื่อคัดครบ</div>
+    <h2>กำลังคัด (${doing.length})</h2><div class="fg-lots">${doing.map(row).join('') || '<div class="card muted">ไม่มี Lot ที่กำลังคัด</div>'}</div>
+    <h2>รอเริ่มคัด (${waiting.length})</h2><div class="fg-lots">${waiting.map(row).join('') || '<div class="card muted">ไม่มี Lot รอคัด</div>'}</div></div>`;
+};
+function progressCard() {
+  const pg = CUR.progress; const today = R.workDate(new Date().toISOString());
+  const stTh = { wait: '<span class="fg-tag">รอคัด</span>', doing: '<span class="fg-tag warn">กำลังคัด</span>', done: '<span class="fg-tag ok">คัดครบ</span>' };
+  const pal = pg.pallets.map((p) => `<tr><td class="mono">${p.pallet_no}</td><td>${stTh[p.state]}</td><td class="mono">${num(p.sorted)} / ${num(p.toSort)}</td>
+    <td class="mono">${num(p.left)}</td><td class="mono">${num(p.pass)}</td><td class="mono">${num(p.reject)}</td></tr>`).join('');
+  const days = pg.daily.map((x, i) => `<tr class="${x.date === today ? 'sel' : ''}"><td class="mono">วันที่ ${i + 1}</td><td class="mono">${fmtDate(x.date)}${x.date === today ? ' (วันนี้)' : ''}</td><td class="mono">${x.pallets}</td><td class="mono">${x.rows}</td>
+    <td class="mono">${num(x.packs_in)}</td><td class="mono">${num(x.pass)}</td><td class="mono">${num(x.reject)}</td><td class="mono"><b>${num(x.cumulative)}</b> (${pg.total ? Math.round((x.cumulative / pg.total) * 1000) / 10 : 0}%)</td></tr>`).join('');
+  return `<div class="card"><h2 style="margin-top:0">ความคืบหน้าการคัด</h2>
+    ${pbar(pg.pct, `คัดแล้ว ${num(pg.sorted)} / ${num(pg.total)} ซอง (${pg.pct}%) · เหลือ ${num(pg.left)} · พาเลทครบ ${pg.palletsDone}/${pg.pallets.length}`)}
+    <div class="fg-two"><div><h3>รายพาเลท</h3><div class="tbl"><table><thead><tr><th>พาเลท</th><th>สถานะ</th><th>คัดแล้ว / ต้องคัด</th><th>เหลือ</th><th>ผ่าน</th><th>คัดออก</th></tr></thead><tbody>${pal}</tbody></table></div>
+      <p class="muted" style="font-size:12px">ต้องคัด = ลัง × ซอง/ลัง − ซองที่เปิดตอนสุ่ม · พาเลทที่ค้างข้ามคืนให้ติดป้ายสถานะ (รอคัด / กำลังคัด / คัดแล้ว) ที่พาเลท</p></div>
+    <div><h3>สรุปรายวัน (ยอดสะสม)</h3>${days ? `<div class="tbl"><table><thead><tr><th></th><th>วันที่</th><th>พาเลท</th><th>รอบ</th><th>คัด</th><th>ผ่าน</th><th>คัดออก</th><th>สะสม</th></tr></thead><tbody>${days}</tbody></table></div>` : '<div class="muted">ยังไม่เริ่มคัด</div>'}</div></div></div>`;
+}
+PAGES['#/fg/sort/lot'] = async () => {
+  const lot = await loadLot();
+  const back = `<div class="row"><a href="#/fg/sort" class="muted">← คิวคัด 100%</a><span class="muted">·</span><a href="#/fg/lot?id=${lot.id}" class="muted">ใบตรวจรับ / สุ่มของ Lot นี้</a></div>`;
+  return `<div class="fgx">${lotHead(back)}${progressCard()}<div id="fgtab">${sortTab()}</div></div>`;
 };
 
 function summaryPanel() {
@@ -283,7 +421,8 @@ function sortTab() {
   const open = !['hold', 'rejected', 'released'].includes(lot.status);
   const startB = CUR.sortBlockers;
   const left = (p) => R.sortableLeft(lot, p, sortRows);
-  const sortForm = isWorker() && open && !startB.length ? `<form class="card" id="fgsf"><h2 style="margin-top:0">⑤ บันทึกการคัด 100% ที่ Q20/1 (FO-VPR-WH-02)</h2>
+  const sortForm = isWorker() && open && !startB.length ? `<form class="card" id="fgsf"><h2 style="margin-top:0">⑤ บันทึกการคัด 100% ที่ Q20/1 (FO-VPR-WH-02) · วันที่ ${fmtDate(R.workDate(new Date().toISOString()))}</h2>
+      <p class="muted">บันทึก 1 รอบต่อพาเลทที่คัดเสร็จหรือหยุดคัด (คัดบางส่วนได้ พาเลทที่ค้างคัดต่อพรุ่งนี้ได้) · ระบบรวมยอดรายวันและยอดสะสมให้</p>
       <div class="alert amber">ตรวจ 7 จุด: ${R.SORT_CHECKPOINTS.join(' · ')}</div>
       <label>พาเลทที่ดึงมาคัด<select name="pallet_id" required><option value="">เลือกพาเลท</option>${pallets.map((p) => {
         const warn = JSON.parse(p.findings || '[]').length ? ' ⚠ พบตำหนิตอนสุ่ม' : '';
@@ -308,9 +447,9 @@ function sortTab() {
   const dispo = dispoCard();
   const blockers = CUR.releaseBlockers;
   return `${sortForm}
-    <div class="card"><h2 style="margin-top:0">รายการคัด</h2>${tbl([['เวลา', (r) => fmtDT(r.created_at)], ['พาเลท', (r) => mono(pallets.find((p) => p.id === r.pallet_id)?.pallet_no)],
+    <div class="card"><h2 style="margin-top:0">รายการคัด (ทุกวัน · ใหม่สุดอยู่บน)</h2>${tbl([['วันที่คัด', (r) => `${mono(fmtDate(r.work_date || R.workDate(r.created_at)))}${(r.work_date || R.workDate(r.created_at)) === R.workDate(new Date().toISOString()) ? ' <span class="fg-tag ok">วันนี้</span>' : ''}`], ['บันทึกเมื่อ', (r) => fmtDT(r.created_at)], ['พาเลท', (r) => mono(pallets.find((p) => p.id === r.pallet_id)?.pallet_no)],
       ['คัด', (r) => mono(num(r.packs_in))], ['ผ่าน', (r) => mono(num(r.packs_pass))], ['คัดออก', (r) => `${mono(num(r.packs_reject))} ${findingsText(r.reject_codes)}`], ['ผู้คัด', (r) => userName(r.sorted_by)],
-      ['เริ่ม–เสร็จ', (r) => mono([r.started, r.finished].filter(Boolean).join('–'))]], sortRows)}</div>
+      ['เริ่ม–เสร็จ', (r) => mono([r.started, r.finished].filter(Boolean).join('–'))]], [...sortRows].reverse())}</div>
     ${checkForm}
     <div class="card"><h2 style="margin-top:0">ผลสุ่มหลังคัดรายพาเลท (WI-VPR-WH-02 ตาราง 3.1–3.2)</h2>${stacks}
       ${tbl([['เวลา', (r) => fmtDT(r.created_at)], ['พาเลท', (r) => (r.pallet_id ? mono(pno(r.pallet_id)) : '<small class="muted">ก่อนแยกรายพาเลท</small>')], ['ตั้ง', (r) => mono(r.stack_no)], ['C/Ma/Mi', (r) => mono(`${r.critical_count}/${r.major_count}/${r.minor_count}`)],
@@ -346,7 +485,7 @@ function histTab() {
 }
 
 const SORT = { codes: {} };
-PAGES['#/fg/lot'].bind = (root) => {
+const lotBind = (root) => {
   $$('[data-ft]', root).forEach((b) => (b.onclick = () => { sessionStorage.fgTab = b.dataset.ft; route(); }));
   $$('[data-prt]', root).forEach((b) => (b.onclick = () => printFg(b.dataset.prt)));
   const lotId = CUR.lot.id;
@@ -430,6 +569,9 @@ PAGES['#/fg/lot'].bind = (root) => {
   if (rel) rel.onclick = async () => { const s = await sign(`ลงนามปล่อย Lot ${CUR.lot.lot_no} เข้า Q20 และอัปเดตคลัง`); if (s) act(() => api(`/fg/lots/${lotId}/release`, { body: s }), 'ปล่อย Lot เข้า Q20 แล้ว'); };
 };
 
+PAGES['#/fg/lot'].bind = lotBind;
+PAGES['#/fg/sort/lot'].bind = lotBind;
+
 // ---------- A4 prints: FO-VPR-WH-01 parts A/B, FO-VPR-WH-02 ----------
 const WH01 = 'แบบฟอร์มการตรวจรับสินค้าสำเร็จรูปนำเข้า';
 const WH02 = 'แบบฟอร์มบันทึกการคัดและตรวจสอบคุณภาพสินค้า';
@@ -445,45 +587,61 @@ function palletCounts(p) {
   }
   return { c, crit };
 }
+// FO-VPR-WH-01 part A: 1 sheet per container; section 2 item checks and section 3 list every FG/Lot line of the container
+function printContainerA(cont, lots, users = {}) {
+  const un = (id) => (id ? users[id] || `#${id}` : '');
+  const info = cont.info || {};
+  const lc = lots.map((l) => JSON.parse(l.container_checks || '{}'));
+  const legacy = !R.CONTAINER_CHECKS.some((c) => c.key in cont.checks && !(c.key in R.LEGACY_CONTAINER_LABELS)) && !('tamper' in cont.checks);
+  const items = legacy ? containerItems(cont.checks) : R.CONTAINER_CHECKS.map((c) => {
+    if (!R.isItemCheck(c.key)) return { ...c, v: cont.checks[c.key] };
+    const vals = lc.map((x) => x[c.key]);
+    const bad = lots.map((l, i) => (vals[i] === false ? i + 1 : null)).filter(Boolean);
+    const v = !vals.length ? undefined : bad.length ? false : vals.every((x) => x === 'na') ? 'na' : true;
+    return { ...c, v, bad };
+  });
+  const cell = (c) => `<td class="c">${box(c.v === true)}</td><td class="c">${box(c.v === false)}</td>`;
+  const sec1 = items.filter((c) => c.sec === 1 || !c.sec);
+  const sec2 = items.filter((c) => c.sec === 2);
+  const lotRows = lots.map((l, i) => { const sh = JSON.parse(l.shelf_check || 'null'); const inf = JSON.parse(l.container_info || '{}');
+    return `<tr><td class="c">${i + 1}</td><td>${esc(l.product_name)}<br><span class="small">Lot ${esc(l.lot_no)}</span></td><td class="c">${fmtDate(l.mfd)}</td><td class="c">${fmtDate(l.bbf)}</td>
+      <td class="c">${sh && !sh.manual ? sh.months : ''}</td><td class="c">${sh && !sh.manual ? sh.leftDays : ''}</td><td class="c">${sh ? `${box(sh.ok)}ใช่ ${box(!sh.ok)}ไม่` : '☐ใช่ ☐ไม่'}</td>
+      <td class="c">${num(l.total_cartons)}</td><td class="c">${l.packs_per_carton}</td><td class="c">${Math.ceil(l.total_cartons / l.cartons_per_pallet)}</td><td class="c">${esc(inf.pallet_tags || '')}</td></tr>`; }).join('')
+    || '<tr><td colspan="11" class="c muted">ยังไม่มีรายการ FG / Lot</td></tr>';
+  const heldLots = lots.map((l, i) => (l.status === 'hold' || l.hold_decision ? i + 1 : null)).filter(Boolean);
+  const holdAll = !!cont.hold_reason || (lots.length > 0 && heldLots.length === lots.length);
+  const ph = info.photos || {};
+  const decided = lots.find((l) => l.hold_decided_by);
+  const html = `<table><tr><td class="sec" colspan="6">1. ข้อมูลตู้คอนเทนเนอร์</td></tr>
+    <tr><th>วันที่รับสินค้า</th><td>${fmtDate(cont.received_on || info.received_on || cont.created_at)}</td><th>ตู้ถึง / เริ่มลง / ลงเสร็จ</th><td>${esc([info.arrived, info.unload_start, info.unload_end].map((x) => x || '…').join(' / '))}</td><th>ประเภทตู้</th><td>${R.CONTAINER_TYPES.map((t) => `${box(info.container_type === t)} ${t}`).join(' ')}</td></tr>
+    <tr><th>Container No.</th><td>${esc(cont.container_no)}</td><th>CI / PI No.</th><td>${esc(info.ci_no || '')}</td><th>เลขที่ PO</th><td>${esc(info.po_no || '')}</td></tr>
+    <tr><th>Seal No.</th><td>${esc(cont.seal_no)}</td><th>รูปถ่าย</th><td>${box(ph.front)} หน้าตู้ ${box(ph.seal)} ซีล ${box(ph.inside)} ภายในตู้</td><th>อุณหภูมิในตู้</th><td>${cont.temp_c != null ? cont.temp_c + ' °C' : '…… °C'}</td></tr></table>
+    <table style="margin-top:4px"><tr><th style="width:5%">ที่</th><th>สภาพซีลและภายในตู้</th><th style="width:8%">ผ่าน</th><th style="width:8%">ไม่ผ่าน</th><th style="width:22%">ไม่ผ่าน →</th></tr>
+    ${sec1.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.label)}</td>${cell(c)}<td>${c.fail === 'HOLD' ? 'Hold ทั้งตู้ แจ้ง Head of Technical' : c.fail ? 'ตรวจแบบเข้มงวด' : ''}</td></tr>`).join('')}</table>
+    ${sec2.length ? `<table style="margin-top:8px"><tr><td class="sec" colspan="5">2. ตรวจเอกสารนำเข้าและฉลากภาษาไทย (OPRP-1)</td></tr>
+    <tr><th style="width:5%">ที่</th><th>รายการตรวจ</th><th style="width:8%">ผ่าน</th><th style="width:8%">ไม่ผ่าน</th><th style="width:22%">รายการที่ไม่ผ่าน / หมายเหตุ</th></tr>
+    ${sec2.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.label)}</td>${cell(c)}<td>${c.bad?.length ? 'รายการที่ ' + c.bad.join(', ') : c.v === 'na' ? 'ไม่กำหนด' : ''}</td></tr>`).join('')}
+    <tr><td colspan="5" class="small">ข้อ 2–6 ตรวจรายสินค้า (อ้างอิงลำดับในข้อ 3) · ไม่ผ่านข้อ 2–5 → ติดป้าย Hold Lot นั้นและแจ้ง Head of Technical ทันที · ไม่ผ่านข้อ 1 หรือ 6 → Hold รอเอกสาร</td></tr></table>` : ''}
+    <table style="margin-top:8px"><tr><td class="sec" colspan="11">3. รายการ Lot ในตู้ อายุคงเหลือ และเลขใบควบคุมพาเลท (OPRP-2)</td></tr>
+    <tr><th>ที่</th><th>รายการสินค้า</th><th>MFD</th><th>BBF</th><th>Shelf life (เดือน)</th><th>คงเหลือ (วัน)</th><th>คงเหลือ ≥ 2/3</th><th>จำนวนลัง</th><th>ซอง/ลัง</th><th>จำนวนพาเลท</th><th>เลขใบควบคุมพาเลท</th></tr>
+    ${lotRows}<tr><td colspan="11" class="small">คงเหลือ (วัน) = BBF − วันรับ · เกณฑ์ ≥ 2/3 ของ Shelf life (ค่าเสนอ รอยืนยันกับ 7-Eleven) · ไม่ถึงเกณฑ์ → Hold รอ Head of Technical ตัดสิน</td></tr></table>
+    <table style="margin-top:8px"><tr><td class="sec" colspan="2">4. ตรวจนับและสภาพลัง</td></tr>
+    <tr><td style="width:28%"><b>จำนวนลังรวมเทียบ Packing List</b></td><td>${box(info.count_ok === true)} ตรง &nbsp; ${box(info.count_ok === false)} ไม่ตรง ส่วนต่าง ${info.count_diff ?? '……'} ลัง (แจ้งจัดซื้อ)</td></tr>
+    <tr><td><b>ลังเปียก / ฉีก / บุบ</b></td><td>${box(!info.damaged_cartons)} ไม่มี &nbsp; ${box(info.damaged_cartons > 0)} มี ${info.damaged_cartons || '……'} ลัง → แยกออก ติดป้าย Hold ตรวจทุกซองในลังนั้น</td></tr>
+    <tr><td><b>สรุปผลการตรวจตู้</b></td><td>${box(!heldLots.length && !cont.hold_reason)} ผ่าน ลงสินค้าเข้า Q19 และสุ่มรายพาเลท (ส่วน ข) &nbsp; ${box(holdAll)} Hold ทั้งตู้ &nbsp; ${box(heldLots.length && !holdAll)} Hold เฉพาะรายการที่ ${!holdAll && heldLots.length ? heldLots.join(', ') : '……'}</td></tr>
+    <tr><td><b>ความเห็น / ปัญหา</b></td><td style="height:36px">${esc([cont.hold_reason, cont.strict_reason, cont.note, ...lots.map((l, i) => { const t = [l.status === 'hold' || l.hold_decision ? l.hold_reason : null, l.container_note !== cont.note ? l.container_note : null].filter(Boolean).join(' · '); return t ? `รายการที่ ${i + 1}: ${t}` : null; })].filter(Boolean).join(' | '))}</td></tr></table>`;
+  return printDoc({ formCode: 'FO-VPR-WH-01', formName: WH01, subtitle: 'ส่วน ก – ใบตรวจตู้คอนเทนเนอร์และเอกสารนำเข้า (1 ใบ / 1 ตู้)', ref: 'WI-VPR-WH-01',
+    html, signers: [{ role: 'พนักงาน QC (ผู้ตรวจ)', name: un(cont.created_by), at: cont.created_at }, { role: 'หัวหน้า QC (ทบทวน)' },
+      decided ? { role: 'Head of Technical (กรณี Hold)', name: un(decided.hold_decided_by), at: decided.hold_decided_at } : { role: 'Head of Technical (กรณี Hold)' }] });
+}
 function printFg(part) {
   const { lot, pallets, ev, recon } = CUR;
   const checks = JSON.parse(lot.container_checks || '{}');
   const holdBy = lot.hold_decided_by ? [{ role: 'Head of Technical (กรณี Hold)', name: nm(lot.hold_decided_by), at: lot.hold_decided_at }] : [{ role: 'Head of Technical (กรณี Hold)' }];
   if (part === 'a') {
-    // 1 sheet per container: section 3 lists every lot recorded with this container number
-    const info = JSON.parse(lot.container_info || '{}');
-    const items = containerItems(checks);
-    const cell = (c) => `<td class="c">${box(c.v === true)}</td><td class="c">${box(c.v === false)}</td>`;
-    const sec1 = items.filter((c) => c.sec === 1 || !c.sec);
-    const sec2 = items.filter((c) => c.sec === 2);
-    const lots = CUR.containerLots?.length ? CUR.containerLots : [lot];
-    const lotRows = lots.map((l, i) => { const sh = JSON.parse(l.shelf_check || 'null'); const inf = JSON.parse(l.container_info || '{}');
-      return `<tr><td class="c">${i + 1}</td><td>${esc(l.product_name)}<br><span class="small">Lot ${esc(l.lot_no)}</span></td><td class="c">${fmtDate(l.mfd)}</td><td class="c">${fmtDate(l.bbf)}</td>
-        <td class="c">${sh && !sh.manual ? sh.months : ''}</td><td class="c">${sh && !sh.manual ? sh.leftDays : ''}</td><td class="c">${sh ? `${box(sh.ok)}ใช่ ${box(!sh.ok)}ไม่` : '☐ใช่ ☐ไม่'}</td>
-        <td class="c">${num(l.total_cartons)}</td><td class="c">${l.packs_per_carton}</td><td class="c">${Math.ceil(l.total_cartons / l.cartons_per_pallet)}</td><td class="c">${esc(inf.pallet_tags || '')}</td></tr>`; }).join('');
-    const holdAll = lots.length > 1 && lots.every((l) => l.status === 'hold' || l.hold_decision);
-    const heldLots = lots.map((l, i) => (l.status === 'hold' || l.hold_decision ? i + 1 : null)).filter(Boolean);
-    const ph = info.photos || {};
-    const html = `<table><tr><td class="sec" colspan="6">1. ข้อมูลตู้คอนเทนเนอร์</td></tr>
-      <tr><th>วันที่รับสินค้า</th><td>${fmtDate(info.received_on || lot.created_at)}</td><th>ตู้ถึง / เริ่มลง / ลงเสร็จ</th><td>${esc([info.arrived, info.unload_start, info.unload_end].map((x) => x || '…').join(' / '))}</td><th>ประเภทตู้</th><td>${R.CONTAINER_TYPES.map((t) => `${box(info.container_type === t)} ${t}`).join(' ')}</td></tr>
-      <tr><th>Container No.</th><td>${esc(lot.container_no)}</td><th>CI / PI No.</th><td>${esc(info.ci_no || '')}</td><th>เลขที่ PO</th><td>${esc(info.po_no || '')}</td></tr>
-      <tr><th>Seal No.</th><td>${esc(lot.seal_no)}</td><th>รูปถ่าย</th><td>${box(ph.front)} หน้าตู้ ${box(ph.seal)} ซีล ${box(ph.inside)} ภายในตู้</td><th>อุณหภูมิในตู้</th><td>${lot.container_temp_c != null ? lot.container_temp_c + ' °C' : '…… °C'}</td></tr></table>
-      <table style="margin-top:4px"><tr><th style="width:5%">ที่</th><th>สภาพซีลและภายในตู้</th><th style="width:8%">ผ่าน</th><th style="width:8%">ไม่ผ่าน</th><th style="width:22%">ไม่ผ่าน →</th></tr>
-      ${sec1.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.label)}</td>${cell(c)}<td>${c.fail === 'HOLD' ? 'Hold ทั้งตู้ แจ้ง Head of Technical' : c.fail ? 'ตรวจแบบเข้มงวด' : ''}</td></tr>`).join('')}</table>
-      ${sec2.length ? `<table style="margin-top:8px"><tr><td class="sec" colspan="5">2. ตรวจเอกสารนำเข้าและฉลากภาษาไทย (OPRP-1)</td></tr>
-      <tr><th style="width:5%">ที่</th><th>รายการตรวจ</th><th style="width:8%">ผ่าน</th><th style="width:8%">ไม่ผ่าน</th><th style="width:22%">รายการที่ไม่ผ่าน / หมายเหตุ</th></tr>
-      ${sec2.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.label)}</td>${cell(c)}<td>${c.v === 'na' ? 'ไม่กำหนด' : ''}</td></tr>`).join('')}
-      <tr><td colspan="5" class="small">ไม่ผ่านข้อ 2–5 → ติดป้าย Hold ทั้ง Lot และแจ้ง Head of Technical ทันที · ไม่ผ่านข้อ 1 หรือ 6 → Hold รอเอกสาร</td></tr></table>` : ''}
-      <table style="margin-top:8px"><tr><td class="sec" colspan="11">3. รายการ Lot ในตู้ อายุคงเหลือ และเลขใบควบคุมพาเลท (OPRP-2)</td></tr>
-      <tr><th>ที่</th><th>รายการสินค้า</th><th>MFD</th><th>BBF</th><th>Shelf life (เดือน)</th><th>คงเหลือ (วัน)</th><th>คงเหลือ ≥ 2/3</th><th>จำนวนลัง</th><th>ซอง/ลัง</th><th>จำนวนพาเลท</th><th>เลขใบควบคุมพาเลท</th></tr>
-      ${lotRows}<tr><td colspan="11" class="small">คงเหลือ (วัน) = BBF − วันรับ · เกณฑ์ ≥ 2/3 ของ Shelf life (ค่าเสนอ รอยืนยันกับ 7-Eleven) · ไม่ถึงเกณฑ์ → Hold รอ Head of Technical ตัดสิน</td></tr></table>
-      <table style="margin-top:8px"><tr><td class="sec" colspan="2">4. ตรวจนับและสภาพลัง</td></tr>
-      <tr><td style="width:28%"><b>จำนวนลังรวมเทียบ Packing List</b></td><td>${box(info.count_ok === true)} ตรง &nbsp; ${box(info.count_ok === false)} ไม่ตรง ส่วนต่าง ${info.count_diff ?? '……'} ลัง (แจ้งจัดซื้อ)</td></tr>
-      <tr><td><b>ลังเปียก / ฉีก / บุบ</b></td><td>${box(!info.damaged_cartons)} ไม่มี &nbsp; ${box(info.damaged_cartons > 0)} มี ${info.damaged_cartons || '……'} ลัง → แยกออก ติดป้าย Hold ตรวจทุกซองในลังนั้น</td></tr>
-      <tr><td><b>สรุปผลการตรวจตู้</b></td><td>${box(!heldLots.length)} ผ่าน ลงสินค้าเข้า Q19 และสุ่มรายพาเลท (ส่วน ข) &nbsp; ${box(holdAll || (lots.length === 1 && heldLots.length))} Hold ทั้งตู้ &nbsp; ${box(lots.length > 1 && heldLots.length && !holdAll)} Hold เฉพาะ Lot ที่ ${lots.length > 1 && !holdAll ? heldLots.join(', ') : '……'}</td></tr>
-      <tr><td><b>ความเห็น / ปัญหา</b></td><td style="height:36px">${esc(lots.map((l) => [l.hold_reason, l.strict_reason, l.container_note].filter(Boolean).join(' · ')).filter(Boolean).join(' | '))}</td></tr></table>`;
-    return printDoc({ formCode: 'FO-VPR-WH-01', formName: WH01, subtitle: 'ส่วน ก – ใบตรวจตู้คอนเทนเนอร์และเอกสารนำเข้า (1 ใบ / 1 ตู้)', ref: 'WI-VPR-WH-01',
-      html, signers: [{ role: 'พนักงาน QC (ผู้ตรวจ)', name: nm(lot.created_by), at: lot.created_at }, { role: 'หัวหน้า QC (ทบทวน)' }, ...holdBy] });
+    const cont = CUR.container || { container_no: lot.container_no, seal_no: lot.seal_no, supplier: lot.supplier, info: JSON.parse(lot.container_info || '{}'), checks,
+      temp_c: lot.container_temp_c, note: lot.container_note, created_by: lot.created_by, created_at: lot.created_at };
+    return printContainerA(cont, CUR.containerLots?.length ? CUR.containerLots : [lot], CUR.users || {});
   }
   if (part === 'b') {
     const rows = pallets.map((p) => { const { c, crit } = palletCounts(p); const done = p.state === 'inspected';
@@ -532,6 +690,8 @@ function printFg(part) {
     <table style="margin-top:8px"><tr><td class="sec" colspan="6">ปลายทางสินค้าคัดออก (ชิ้น) — ตลาดรอง/บริจาค ได้เฉพาะ Minor ด้านรูปลักษณ์</td></tr>
     <tr>${R.DISPO.map(([k, t]) => `<th>${t}</th><td class="c">${dsp ? num(dsp[k]) : ''}</td>`).join('')}</tr>
     <tr><th>รวมปลายทาง</th><td class="c">${dsp ? num(dSum) : ''}</td><th>ผลต่างกับคัดออก (= 0)</th><td class="c">${dsp ? num(recon.reject - dSum) : ''}</td><th>ผู้รับ (ตลาด/บริจาค)</th><td>${esc(dsp?.recipient || '')}</td></tr></table>
+    ${CUR.progress.daily.length > 1 ? `<h3>สรุปการคัดรายวัน</h3><table><tr><th>วันที่</th><th>พาเลท</th><th>คัด (ชิ้น)</th><th>ผ่าน</th><th>คัดออก</th><th>ยอดสะสม</th><th>สะสม %</th></tr>
+    ${CUR.progress.daily.map((x) => `<tr><td class="c">${fmtDate(x.date)}</td><td class="c">${x.pallets}</td><td class="r">${num(x.packs_in)}</td><td class="r">${num(x.pass)}</td><td class="r">${num(x.reject)}</td><td class="r">${num(x.cumulative)}</td><td class="c">${CUR.progress.total ? Math.round((x.cumulative / CUR.progress.total) * 1000) / 10 : 0}%</td></tr>`).join('')}</table>` : ''}
     <h3>กระทบยอด</h3>
     <table><tr><th>ยอดรับ (ลัง × ซอง/ลัง)</th><th>ผ่าน</th><th>คัดออก</th><th>ตัวอย่าง (n เปิด)</th><th>ผลต่าง (= 0)</th></tr>
     <tr><td class="c">${num(recon.received)}</td><td class="c">${num(recon.pass)}</td><td class="c">${num(recon.reject)}</td><td class="c">${num(recon.sample)}</td><td class="c"><b>${num(recon.diff)}</b></td></tr></table>
@@ -539,7 +699,7 @@ function printFg(part) {
     <tr><td colspan="2">${box(lot.status === 'released')} ปล่อยเข้าคลัง Q20 จำนวน <b>${lot.status === 'released' ? num(recon.pass) : '..................'}</b> ซอง (= รวมผ่าน) &nbsp;&nbsp; ${box(lot.status === 'hold')} Hold (เหตุผล) ${esc(lot.status === 'hold' ? lot.hold_reason || '' : '')}
       ${lot.wms_note ? `<br><span class="small">${esc(lot.wms_note)}</span>` : ''}</td></tr></table>`;
   printDoc({ landscape: true, formCode: 'FO-VPR-WH-02', formName: WH02, subtitle: 'ใบคัดและปล่อยสินค้า (1 แผ่น / 1 Lot · 1 บรรทัด / 1 พาเลท)', ref: 'WI-VPR-WH-02',
-    header: { 'วันที่คัด': CUR.sortRows[0] ? fmtDate(CUR.sortRows[0].created_at) : '', 'ชื่อสินค้า': lot.product_name, 'Lot': lot.lot_no, 'Container': lot.container_no,
+    header: { 'วันที่คัด': CUR.progress.daily.length ? [...new Set([CUR.progress.daily[0].date, CUR.progress.daily.at(-1).date])].map(fmtDate).join(' – ') : '', 'ชื่อสินค้า': lot.product_name, 'Lot': lot.lot_no, 'Container': lot.container_no,
       'ประเภทงานคัด': lot.strict_mode ? '☐ ปกติ (P / PC จาก Mi)  ☑ เข้มงวด (PC จาก Ma / จาก H)' : '☑ ปกติ (P / PC จาก Mi)  ☐ เข้มงวด (PC จาก Ma / จาก H)', 'ตำหนิที่เน้น (จากส่วน ข)': focus || '-' },
     html, signers: [{ role: 'หัวหน้า QC (ลงนามปล่อย)', name: nm(lot.released_by), at: lot.released_at }, { role: 'คลัง (รับเข้า Q20 / WMS)' },
       { role: 'Head of Technical (อนุมัติปลายทาง)', name: nm(lot.dispo_approved_by), at: lot.dispo_approved_at }] });
