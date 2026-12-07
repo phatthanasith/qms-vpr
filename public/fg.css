@@ -130,3 +130,6 @@ a.fg-card { display: block; color: inherit; text-decoration: none; } a.fg-card:h
 .fg-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 900px) { .fg-two { grid-template-columns: 1fr; } }
 tr.sel td { background: #fff6f6; }
+.fg-two .tbl { overflow-x: auto; } .fg-two th, .fg-two td { white-space: nowrap; }
+.fg-prog { height: auto; min-height: 26px; } .fg-prog > span { line-height: 1.4; padding: 4px 10px; }
+.fg-two > div { min-width: 0; }
