@@ -17,8 +17,8 @@ const app = new Hono();
 
 // ---------- roles ----------
 export const ROLES = {
-  TOP: 'ผู้บริหารสูงสุด', HOT: 'Head of Technical (FST Leader)', RA: 'RA Supervisor', NPD: 'NPD',
-  QCH: 'หัวหน้า QC', QC: 'พนักงาน QC', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
+  TOP: 'ผู้บริหารสูงสุด', HOT: 'Head of Technical', RA: 'RA Supervisor', NPD: 'NPD',
+  QCH: 'หัวหน้า QC', QC: 'พนักงานควบคุมคุณภาพ', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
   SALES: 'ฝ่ายขาย', MGR: 'หัวหน้าแผนก (แผนกอื่น)', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
   EXT: 'ผู้ตรวจภายนอก (อ่านอย่างเดียว)',
 };
@@ -26,7 +26,7 @@ const ROLE_DEPT = { TOP: 'ADM', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', 
 // departments per the Document Master List (sheet Department) + external accounts
 export const DEPTS = {
   HR: 'ฝ่ายทรัพยากรบุคคล (HR)', ADM: 'ฝ่ายธุรการ (ADM)', ACC: 'ฝ่ายบัญชี (ACC)', PUR: 'ฝ่ายจัดซื้อ (PUR)', MK: 'ฝ่ายการตลาด (MK)',
-  WH: 'ฝ่ายคลังสินค้า (WH)', PD: 'ฝ่ายวางแผน (PD)', QC: 'ฝ่ายควบคุมคุณภาพ (QC)', QA: 'ฝ่ายประกันคุณภาพ (QA)', RD: 'ฝ่ายวิจัยและพัฒนาผลิตภัณฑ์ (RD)',
+  WH: 'ฝ่ายคลังสินค้า (WH)', PD: 'ฝ่ายวางแผน (PD)', QC: 'ฝ่ายเทคนิคและคุณภาพ (QC)', QA: 'ฝ่ายเทคนิคและคุณภาพ (QA)', RD: 'ฝ่ายวิจัยและพัฒนาผลิตภัณฑ์ (RD)',
   EXT: 'บุคคลภายนอก',
 };
 const CAN = {
