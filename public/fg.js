@@ -850,7 +850,7 @@ PAGES['#/fg/room'] = async () => {
       <div class="muted">เริ่ม ${bkkTime(o.started_at)} โดย ${esc(o.started_name || '')}${pp ? ` · พาเลทนี้คัดไปแล้ว ${num(pp.packs_in)} ซอง (${pp.rounds} รอบก่อนหน้า)` : ''}</div>
       <a href="#/fg/job?id=${o.job_id}">ดูหน้างานคัดนี้ →</a></div>
     ${held ? `<div class="alert red">${chip('H')} Lot ถูก Hold: ${esc(jv.job.hold_reason || '')} → หยุดคัด แยกพาเลท ติดป้าย Hold แล้วปิดรอบนี้</div>` : isWorker() ? `<form class="card" id="fgrf"><h2 style="margin-top:0">บันทึกรอบนี้ (FO-VPR-WH-02 ข้อ 2.1)</h2>
-      <p class="muted" style="font-size:13px">กรอกตามใบจริง: ชื่อพนักงานแต่ละจุด → ตำหนิที่พบและจำนวนชิ้น → จำนวนซองทั้งหมด แล้วกด "จบรอบ" ระบบสรุปให้ตรวจก่อนบันทึก · ระบบจำชื่อทีมรอบก่อนของห้องนี้ไว้ให้ (1 คนดูได้หลายจุด)</p>
+      <p class="muted" style="font-size:13px">กรอกตามใบจริง: ชื่อพนักงานแต่ละจุด → ตำหนิที่พบและจำนวนชิ้น → จำนวนซองทั้งหมด → QC สุ่มตั้ง ${qcStacks(o).join(' · ')} แล้วกด "จบรอบ" ระบบสรุปให้ตรวจก่อนบันทึก · ระบบจำชื่อทีมรอบก่อนของห้องนี้ไว้ให้ (1 คนดูได้หลายจุด)</p>
       <datalist id="fgcrewnames">${[...new Set(ROOMS.rooms.flatMap((r) => R.crewNames(r.crew)))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       ${R.CHECKPOINTS.map((c) => `<div class="fg-cp" data-cp="${c.no}"><div class="fg-cphead"><b>${c.no}. ${esc(c.name)}</b><small class="muted">ไม่ยอมรับ: ${esc(c.fail)}</small><span class="fg-cpsum mono" data-cpsum="${c.no}"></span></div>
         <label>พนักงานคัด<input name="cp${c.no}" list="fgcrewnames" maxlength="40" value="${esc(crew.points?.[c.no] || '')}" placeholder="ชื่อพนักงาน"></label>
@@ -861,6 +861,13 @@ PAGES['#/fg/room'] = async () => {
         <label>จำนวนชิ้น / ตะกร้า<input name="basket_pcs" inputmode="numeric" class="mono" value="${esc(crew.basket_pcs ?? '')}"></label></div>
       <div class="fg-sec"><h3>จำนวนซองทั้งหมดที่คัดในรอบนี้</h3>${stepper('packs_total', 0, 0)}
         <div class="fg-recon" id="fgrsum" style="margin-top:6px"></div></div>
+      <div class="fg-sec fg-qc"><h3>QC สุ่มตรวจหลังคัด ตั้งที่ ${qcStacks(o).join(' · ')} (ข้อ 2.2)</h3>
+        <p class="muted" style="font-size:13px">สุ่ม 1 ตะกร้าต่อตั้ง · ผ่านเมื่อ C 0 · Ma 0 · Mi ≤ ${o.strict_mode ? 1 : 2} · ผู้สุ่มต้องเป็น QC ที่ไม่ได้คัดพาเลทนี้ · พบตำหนิให้ติ๊กจุดตรวจที่พบ</p>
+        <label class="fg-switch"><input type="checkbox" name="qc_partial"> พาเลทนี้ยังคัดไม่จบ (คัดต่อรอบหน้า) → สุ่มตรวจเมื่อคัดครบพาเลท</label>
+        <div id="fgqcbox"><label>ชื่อพนักงานควบคุมคุณภาพ (ผู้สุ่ม) *<input name="qc_name" maxlength="40" value="${esc(RM.qcName || '')}" placeholder="ชื่อ QC"></label>
+        ${qcStacks(o).map((s) => `<div class="fg-cp" data-qs="${s}"><div class="fg-cphead"><b>ตั้งที่ ${s}</b><span class="fg-cpsum" data-qsres="${s}"></span></div>
+          <div class="fg-grid"><label>C${stepper(`q${s}c`, 0)}</label><label>Ma${stepper(`q${s}ma`, 0)}</label><label>Mi${stepper(`q${s}mi`, 0)}</label></div>
+          <div class="fg-pts" data-qsfp="${s}" hidden>${R.CHECKPOINTS.map((c) => `<label class="fg-switch"><input type="checkbox" name="qfp${s}" value="${c.no}"> ${c.no}. ${esc(c.name)}</label>`).join('')}</div></div>`).join('')}</div></div>
       <div class="fg-grid"><label>เริ่ม<input type="time" name="started" value="${bkkTime(o.started_at)}"></label><label>เสร็จ / หยุด<input type="time" name="finished" value="${hhmmNow()}"></label></div>
       <label>หมายเหตุ (เช่น หยุดคัด ค้างพาเลทไว้)<input name="note"></label>
       <div class="muted" style="font-size:12px">คัดไม่จบพาเลท: บันทึกยอดที่คัดได้ แล้วติดป้าย "กำลังคัด" ที่พาเลท รอบหน้าดึงพาเลทเดิม (เลขเดิม) เข้าห้องใดก็ได้ · พบ C → ระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>
@@ -898,8 +905,15 @@ PAGES['#/fg/room'].bind = (root) => {
       else { RM.nd[no] = false; const k = `${no}:${v}`; RM.codes[k] = (RM.codes[k] || 0) + 1; }
       draw(no); }));
     ff.addEventListener('click', (e) => { const x = e.target.closest('[data-ndx]'); if (x) { RM.nd[x.dataset.ndx] = false; draw(x.dataset.ndx); } });
-    wireSteppers(ff, (key, v, src) => { if (key.startsWith('rc:')) { const k = key.slice(3); RM.codes[k] = v; if (v <= 0 && src === 'click') delete RM.codes[k]; if (src === 'click') draw(k.split(':')[0]); else sums(); } else sums(); });
-    ff.addEventListener('input', (e) => { if (e.target.matches('[data-num="packs_total"]')) sums(); });
+    wireSteppers(ff, (key, v, src) => { if (key.startsWith('rc:')) { const k = key.slice(3); RM.codes[k] = v; if (v <= 0 && src === 'click') delete RM.codes[k]; if (src === 'click') draw(k.split(':')[0]); else sums(); } else { sums(); if (/^q\d/.test(key)) qcDraw(); } });
+    ff.addEventListener('input', (e) => { if (e.target.matches('[data-num="packs_total"]')) sums(); if (e.target.matches('[data-num^="q"]')) qcDraw(); });
+    const qo = ROOMS.rooms.find((r) => r.id === id).round; const qStrict = !!qo.strict_mode;
+    const qg = (k) => parseInt($(`[data-num="${k}"]`, ff).value, 10) || 0;
+    const qcRead = () => qcStacks(qo).map((s) => ({ stack_no: s, critical: qg(`q${s}c`), major: qg(`q${s}ma`), minor: qg(`q${s}mi`), fail_points: $$(`input[name="qfp${s}"]:checked`, ff).map((x) => Number(x.value)) }));
+    const qcDraw = () => { for (const x of qcRead()) { const any = x.critical + x.major + x.minor > 0; const ok = R.postSortCheckPass(x, qStrict);
+      $(`[data-qsfp="${x.stack_no}"]`, ff).hidden = !any; $(`[data-qsres="${x.stack_no}"]`, ff).innerHTML = ok ? '<span class="fg-ck ok">ผ่าน</span>' : '<span class="fg-ck bad">ไม่ผ่าน</span>'; } };
+    const qp = ff.elements.qc_partial; qp.onchange = () => { $('#fgqcbox', ff).hidden = qp.checked; };
+    qcDraw();
     ff.onsubmit = (e) => {
       e.preventDefault(); const fd = formData(ff);
       const rej = entries();
@@ -910,7 +924,16 @@ PAGES['#/fg/room'].bind = (root) => {
       if (!R.crewNames(crew).length) return toast('กรอกชื่อพนักงานอย่างน้อย 1 จุดตรวจ', true);
       if (t < 1) return toast('กรอกจำนวนซองทั้งหมดที่คัดในรอบนี้', true);
       if (t < nRej) return toast(`จำนวนซองทั้งหมด (${t}) น้อยกว่ายอดคัดออก (${nRej})`, true);
-      const crit = rej.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev));
+      const partial = qp.checked; const qcName = (fd.qc_name || '').trim(); const qs = partial ? [] : qcRead();
+      if (!partial) {
+        if (!qcName) return toast('กรอกชื่อพนักงานควบคุมคุณภาพที่สุ่มตรวจ (หรือติ๊ก "พาเลทนี้ยังคัดไม่จบ")', true);
+        if (R.crewNames(crew).some((n) => n.trim().toLowerCase() === qcName.toLowerCase())) return toast(`ผู้สุ่มตรวจ (${qcName}) เป็นพนักงานคัดในรอบนี้ ต้องเป็น QC ที่ไม่ได้คัด`, true);
+        const nofp = qs.filter((x) => x.critical + x.major + x.minor > 0 && !x.fail_points.length).map((x) => x.stack_no);
+        if (nofp.length) return toast(`ตั้งที่ ${nofp.join(', ')} พบตำหนิ ติ๊กจุดตรวจที่พบด้วย`, true);
+      }
+      RM.qcName = qcName;
+      const crit = rej.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev)).concat(qs.filter((x) => x.critical > 0).map((x) => ({ code: `ตั้ง ${x.stack_no}` })));
+      const qFail = qs.filter((x) => !R.postSortCheckPass(x, qStrict));
       const room = ROOMS.rooms.find((r) => r.id === id); const o = room.round;
       const box = modal(`<h2>สรุปรอบคัด ห้อง ${esc(room.code)}</h2>
         <div>${jobName(o)} · Lot ${mono(o.lot_no)} · พาเลท <b class="mono">${esc(o.pallet_tag)}</b> · ${esc(fd.started || '')}–${esc(fd.finished || '')}</div>
@@ -919,11 +942,14 @@ PAGES['#/fg/room'].bind = (root) => {
           <td>${m.map((x) => `${x.code} ${esc(R.DEFECT[x.code].name)} ×${x.qty}`).join('<br>') || (crew.nd.includes(c.no) ? 'ไม่พบ (ND)' : '-')}</td><td class="mono">${m.length ? num(m.reduce((a, x) => a + x.qty, 0)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
         <div>ผู้เรียงลงตะกร้า: <b>${esc(crew.stacker || '-')}</b> · ${crew.basket_pcs ? num(crew.basket_pcs) + ' ชิ้น/ตะกร้า' : ''} · พนักงาน ${R.crewNames(crew).length} คน</div>
         <div class="fg-recon" style="margin:8px 0"><div><small>ทั้งหมด</small><b>${num(t)}</b></div><div>−</div><div><small>คัดออก</small><b>${num(nRej)}</b></div><div>=</div><div class="ok"><small>ผ่าน</small><b>${num(t - nRej)}</b></div></div>
+        ${partial ? '<div class="alert amber">พาเลทนี้ยังคัดไม่จบ · ยังไม่สุ่มตรวจตั้ง → สุ่มในรอบที่คัดครบพาเลท</div>'
+          : `<h3>QC สุ่มตรวจหลังคัด · ${esc(qcName)}</h3><div class="row">${qs.map((x) => `<span class="fg-ck ${R.postSortCheckPass(x, qStrict) ? 'ok' : 'bad'}">ตั้ง ${x.stack_no}: ${x.critical}/${x.major}/${x.minor}${x.fail_points.length ? ` · จุด ${x.fail_points.join(',')}` : ''}</span>`).join(' ')}</div>
+          ${qFail.length ? `<div class="alert amber">ตั้งที่ ${qFail.map((x) => x.stack_no).join(', ')} ไม่ผ่าน → หลังจบรอบ สุ่มซ้ำ/คัดซ้ำตามที่ระบบแจ้งในหน้างานคัด (ข้อ 2.3)</div>` : ''}`}
         ${crit.length ? `<div class="alert red">พบ ${crit.map((x) => x.code).join(', ')} (Critical) → บันทึกแล้วระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>` : ''}
         <div class="row"><button type="button" class="fg-btn" id="fgrback">← กลับไปแก้</button><button type="button" class="fg-btn primary" id="fgrok">ยืนยันบันทึกและจบรอบ</button></div>`);
       $('#fgrback', box).onclick = closeModal;
       $('#fgrok', box).onclick = async () => {
-        const body = { packs_total: t, started: fd.started, finished: fd.finished, note: fd.note, crew, reject_codes: rej };
+        const body = { packs_total: t, started: fd.started, finished: fd.finished, note: fd.note, crew, reject_codes: rej, qc: partial ? { partial: true } : { name: qcName, stacks: qs } };
         try { const r = await api(`/fg/rooms/${id}/finish`, { body }); closeModal(); RM.codes = {}; RM.nd = {}; RM.room = null;
           toast(r.job.status === 'hold' ? 'บันทึกแล้ว · พบ C → Lot ถูก Hold' : `จบรอบแล้ว · ผ่าน ${num(t - nRej)} คัดออก ${num(nRej)}`, r.job.status === 'hold'); location.hash = '#/fg/sort'; }
         catch (err) { toast(err.message, true); }
@@ -935,6 +961,7 @@ PAGES['#/fg/room'].bind = (root) => {
     try { await api(`/fg/rooms/${id}/cancel`, { body: formData(cb) }); toast('ปิดรอบแล้ว'); RM.room = null; location.hash = '#/fg/sort'; } catch (err) { toast(err.message, true); } };
 };
 
+const qcStacks = (o) => (o.strict_mode ? [1, 2, 3, 4, 5] : [1, 3, 5]);
 // one sorting job: progress per pallet and per day, rounds, post-sort baskets, Hold decision, reject destinations, reconciliation, release
 const jUser = (id) => (id ? esc(JOB.users?.[id] || `#${id}`) : '');
 PAGES['#/fg/job'] = async () => {
@@ -966,8 +993,9 @@ PAGES['#/fg/job'] = async () => {
     ${Object.keys(JOB.rejectsByPoint).length ? `<h3>คัดออกตามจุดตรวจ</h3><div class="row">${R.CHECKPOINTS.filter((c) => JOB.rejectsByPoint[c.no]).map((c) => `<span class="fg-tag">${c.no}. ${esc(c.name)}: <b class="mono">${num(JOB.rejectsByPoint[c.no])}</b></span>`).join(' ')}</div>` : ''}</div>`;
   const mine = (tag) => rows.some((r) => r.pallet_tag === tag && r.sorted_by === ME.id);
   const checkForm = isWorker() && open && postSort.length ? `<form class="card" id="fgjcf"><h2 style="margin-top:0">QC สุ่มตรวจหลังคัด (1 ตะกร้าต่อตั้ง · 1 พาเลท = 5 ตั้ง)</h2>
-      <p class="muted">ผ่านเมื่อ C 0 · Ma 0 · Mi ≤ ${job.strict_mode ? 1 : 2}${job.strict_mode ? ' (เข้มงวด: สุ่มทุกตั้ง 1–5)' : ' · สุ่มตั้งที่ 1, 3, 5 ของทุกพาเลท'} · ผู้สุ่มต้องไม่ใช่ผู้บันทึกการคัดพาเลทนั้น · หยิบตะกร้าแบบไม่กำหนดตำแหน่งล่วงหน้า</p>
-      <div class="fg-grid"><label>พาเลท<select name="pallet_tag" required><option value="">เลือกพาเลท</option>${postSort.map((x) => `<option value="${esc(x.pallet_id)}" ${mine(x.pallet_id) ? 'disabled' : ''}>พาเลท ${esc(x.pallet_no)}${mine(x.pallet_id) ? ' (คุณบันทึกการคัดเอง)' : x.done ? ' ✓ ครบ' : ''}</option>`).join('')}</select></label>
+      <p class="muted">ผ่านเมื่อ C 0 · Ma 0 · Mi ≤ ${job.strict_mode ? 1 : 2}${job.strict_mode ? ' (เข้มงวด: สุ่มทุกตั้ง 1–5)' : ' · สุ่มตั้งที่ 1, 3, 5 ของทุกพาเลท'} · ผู้สุ่มต้องเป็น QC ที่ไม่ได้คัดพาเลทนั้น · หยิบตะกร้าแบบไม่กำหนดตำแหน่งล่วงหน้า</p>
+      <div class="fg-grid"><label>พาเลท<select name="pallet_tag" required><option value="">เลือกพาเลท</option>${postSort.map((x) => `<option value="${esc(x.pallet_id)}">พาเลท ${esc(x.pallet_no)}${x.done ? ' ✓ ครบ' : ''}</option>`).join('')}</select></label>
+        <label>ชื่อ QC ผู้สุ่ม<input name="checker_name" maxlength="40" required></label>
         <label>ตั้งที่${stepper('stack_no', 1, 1)}</label><label>C${stepper('critical', 0)}</label><label>Ma${stepper('major', 0)}</label><label>Mi${stepper('minor', 0)}</label></div>
       <div class="fg-sec"><h3>จุดตรวจที่พบตำหนิ (ข้อ 2.2 · ติ๊กเมื่อพบ C / Ma / Mi)</h3><div class="fg-pts">${R.CHECKPOINTS.map((c) => `<label class="fg-switch"><input type="checkbox" name="fp" value="${c.no}"> ${c.no}. ${esc(c.name)}</label>`).join('')}</div></div>
       <button class="fg-btn primary">บันทึกผลสุ่มหลังคัด</button></form>` : '';
@@ -976,7 +1004,7 @@ PAGES['#/fg/job'] = async () => {
   const stacks = `<div class="card"><h2 style="margin-top:0">ผลสุ่มหลังคัดรายพาเลท (WI-VPR-WH-02 ตาราง 3.1–3.2)</h2>
     ${postSort.map((x) => `<div class="fg-stackrow"><b class="mono">พาเลท ${esc(x.pallet_no)}</b> ${x.stacks.map(stackCell).join('')}${x.notes.map((n) => `<div class="alert amber">${esc(n)}</div>`).join('')}</div>`).join('') || '<div class="muted">ยังไม่มีพาเลทที่คัด</div>'}
     ${checks.length ? tbl([['เวลา', (r) => fmtDT(r.created_at)], ['พาเลท', (r) => mono(r.pallet_tag)], ['ตั้ง', (r) => mono(r.stack_no)], ['C/Ma/Mi', (r) => mono(`${r.critical_count}/${r.major_count}/${r.minor_count}`)], ['จุดที่พบ', (r) => mono(JSON.parse(r.fail_points || '[]').join(', '))],
-      ['ผล', (r) => (r.result === 'pass' ? '<span class="fg-ck ok">ผ่าน</span>' : '<span class="fg-ck bad">ไม่ผ่าน</span>') + (latestOf.get(`${r.pallet_tag}:${r.stack_no}`) === r.id ? '' : ' <small class="muted">(ถูกแทนแล้ว)</small>')], ['ผู้สุ่ม', (r) => jUser(r.checked_by)]], checks) : ''}</div>`;
+      ['ผล', (r) => (r.result === 'pass' ? '<span class="fg-ck ok">ผ่าน</span>' : '<span class="fg-ck bad">ไม่ผ่าน</span>') + (latestOf.get(`${r.pallet_tag}:${r.stack_no}`) === r.id ? '' : ' <small class="muted">(ถูกแทนแล้ว)</small>')], ['ผู้สุ่ม', (r) => (r.checker_name ? esc(r.checker_name) : jUser(r.checked_by))]], checks) : ''}</div>`;
   const d = job.reject_dispo ? JSON.parse(job.reject_dispo) : null;
   const minor = Object.entries(JOB.rejectsByCode).filter(([c]) => R.DEFECT[c]?.sev === 'MINOR').reduce((a, [, n]) => a + n, 0);
   const dispo = recon.reject ? `<div class="card"><h2 style="margin-top:0">ปลายทางสินค้าคัดออก (ชิ้น)</h2>
@@ -1026,7 +1054,7 @@ PAGES['#/fg/job'].bind = (root) => {
   if (cf) { wireSteppers(cf, () => {});
     cf.onsubmit = (e) => { e.preventDefault(); const g = (k) => parseInt($(`[data-num="${k}"]`, cf).value, 10) || 0;
       const fail_points = $$('input[name="fp"]:checked', cf).map((x) => Number(x.value));
-      act(() => api(`/fg/jobs/${id}/checks`, { body: { pallet_tag: formData(cf).pallet_tag, stack_no: g('stack_no'), critical: g('critical'), major: g('major'), minor: g('minor'), fail_points } }), 'บันทึกผลสุ่มหลังคัดแล้ว'); }; }
+      act(() => api(`/fg/jobs/${id}/checks`, { body: { pallet_tag: formData(cf).pallet_tag, checker_name: formData(cf).checker_name, stack_no: g('stack_no'), critical: g('critical'), major: g('major'), minor: g('minor'), fail_points } }), 'บันทึกผลสุ่มหลังคัดแล้ว'); }; }
   $$('[data-prow]', root).forEach((b) => (b.onclick = () => printRound(Number(b.dataset.prow))));
   $$('[data-dprint]', root).forEach((b) => (b.onclick = () => printDay(b.dataset.dprint).catch((e) => toast(e.message, true))));
   $$('[data-dphoto]', root).forEach((b) => (b.onclick = async () => {
@@ -1068,13 +1096,13 @@ function printRound(rowId) {
       <td colspan="${shown.length}">${box(ps?.done)} ผ่านทุกตั้ง → ย้ายไปคลัง Q20 &nbsp; ${box(fails.length)} มีตั้งที่ไม่ผ่าน → ทำข้อ 2.3</td></tr></table>
     <h3>(2.3) กรณีตั้งที่สุ่มตรวจไม่ผ่าน</h3><table><tr><th>ครั้งที่</th><th>ตั้งที่ตรวจ</th><th>จุดที่พบ</th><th>C/Ma/Mi</th><th>สิ่งที่ต้องทำต่อ</th><th>ลงชื่อ QC</th></tr>
     ${(fails.length ? fails : [null, null]).map((c, i) => `<tr><td class="c">${i + 1}</td><td class="c">${c ? c.stack_no : ''}</td><td class="c">${c ? esc(JSON.parse(c.fail_points || '[]').join(', ')) : ''}</td><td class="c">${c ? `${c.critical_count}/${c.major_count}/${c.minor_count}` : ''}</td>
-      <td class="small">${c ? esc(ps?.stacks.find((k) => k.stack === c.stack_no)?.todo || 'แก้ไขแล้ว') : ''}</td><td class="small">${c ? esc(nmj(c.checked_by)) : ''}</td></tr>`).join('')}</table>`;
+      <td class="small">${c ? esc(ps?.stacks.find((k) => k.stack === c.stack_no)?.todo || 'แก้ไขแล้ว') : ''}</td><td class="small">${c ? esc(c.checker_name || nmj(c.checked_by)) : ''}</td></tr>`).join('')}</table>`;
   printDoc({ landscape: true, formCode: 'FO-VPR-WH-02', formName: WH02, subtitle: 'คัดสินค้า 100% ที่ห้อง Q20/1 (1 แผ่น / 1 พาเลท)', ref: 'WI-VPR-WH-01',
     header: { 'วันที่': fmtDate(r.work_date), 'เวลา': [r.started, r.finished].filter(Boolean).join(' – '), 'ห้องคัด': r.room_code || '', 'จำนวนพนักงานคัด (คน)': r.staff_count || '',
       'ชื่อสินค้า': `${job.product_name}${job.name_en ? ' / ' + job.name_en : ''}`, 'Item code': job.product_code || '-', 'เลข LOT': job.lot_no, 'MFD / BBD': `${dmy(job.mfd)} / ${dmy(job.bbd)}`, 'เลขที่ใบควบคุมพาเลท': r.pallet_tag,
       'ประเภทงานคัด': job.strict_mode ? '☐ ปกติ  ☑ เข้มงวด' : '☑ ปกติ  ☐ เข้มงวด', 'ตำหนิที่เน้น': job.focus || '-' },
     html, signers: [{ role: 'ผู้คัดแยก / ผู้บันทึก', name: nmj(r.sorted_by), at: r.created_at },
-      { role: 'พนักงานควบคุมคุณภาพ (ผู้สุ่มตรวจ)', name: [...new Set(pc.map((c) => nmj(c.checked_by)))].join(', '), at: pc.at(-1)?.created_at }] });
+      { role: 'พนักงานควบคุมคุณภาพ (ผู้สุ่มตรวจ)', name: [...new Set(pc.map((c) => c.checker_name || nmj(c.checked_by)))].join(', '), at: pc.at(-1)?.created_at }] });
 }
 // daily summary of one product/Lot: rounds of that day, defects by checkpoint and code, defect photos (≥ 2 when anything was rejected)
 async function printDay(date) {
