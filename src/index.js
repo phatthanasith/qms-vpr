@@ -8,7 +8,7 @@ import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
 import { registerFg, FG_MIGRATION, FG_V5, FG_V7 } from './fg.js';
-import { registerFgSort, FG_V8 } from './fgsort.js';
+import { registerFgSort, FG_V8, FG_V9 } from './fgsort.js';
 import { migrateV4, applyMasterList } from './docmap.js';
 import { migrateV5 } from './rev00.js';
 import { registerDocControl, DC_V6, FILL_DIST } from './doccontrol.js';
@@ -183,6 +183,10 @@ const MIGRATIONS = [
   } },
   // v8 = 100% sorting as its own process: sorting jobs typed by the sorting team (product + Lot), rooms V1–V8, rounds per pallet
   { v: 8, apply: async (db) => { for (const sql of FG_V8) await db.prepare(sql).run(); } },
+  // v9 = MFD / BBD on sorting jobs (typed when a round starts)
+  { v: 9, apply: async (db) => {
+    for (const sql of FG_V9) { try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; } }
+  } },
 ];
 let schemaReady = false;
 async function migrate(db) {

@@ -156,3 +156,5 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-cphead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
 .fg-cphead small { flex-basis: 100%; order: 3; } .fg-cpsum { margin-left: auto; color: #B42B32; font-weight: 600; }
 .fg-cp label { margin: 0 0 6px; } .fg-cp select { flex: 1; min-width: 0; }
+.fg-dayrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid #eef0f4; }
+.fg-dayrow > div:first-child { flex: 1 1 200px; }

@@ -30,10 +30,25 @@ export const FG_V8 = [
   'CREATE INDEX IF NOT EXISTS idx_fg_job_checks ON fg_job_checks(job_id)',
 ];
 
+// v9: MFD / BBD of the Lot being sorted (typed when the round starts)
+export const FG_V9 = ['ALTER TABLE fg_sort_jobs ADD COLUMN mfd TEXT', 'ALTER TABLE fg_sort_jobs ADD COLUMN bbd TEXT'];
+const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v)) ? String(v) : null);
+/** Validated { mfd, bbd } from a body; empty fields stay null. */
+export function datesOf(b, fail) {
+  const mfd = b.mfd ? isoDate(b.mfd) : null, bbd = b.bbd ? isoDate(b.bbd) : null;
+  if (b.mfd && !mfd) fail(400, 'MFD ต้องเป็นวันที่ (ปปปป-ดด-วว)');
+  if (b.bbd && !bbd) fail(400, 'BBD ต้องเป็นวันที่ (ปปปป-ดด-วว)');
+  if (mfd && bbd && bbd <= mfd) fail(400, 'BBD ต้องหลังวันผลิต (MFD)');
+  return { mfd, bbd };
+}
+/** A day that sorted out defects needs at least 2 defect photos (Neng 2026-12-07). */
+export const DAY_PHOTOS_MIN = 2;
+export const dayKey = (jobId, date) => `${jobId}_${date}`;
+
 const tagKey = (t) => String(t || '').trim().toUpperCase();
 
 /** Everything the job page needs, computed from rows/checks (pallet tags stand in for planned pallets). */
-export function jobView(job, rows, checks, openRounds) {
+export function jobView(job, rows, checks, openRounds, photos = {}) {
   const tags = [...new Set(rows.map((r) => r.pallet_tag))];
   const pseudo = { strict_mode: job.strict_mode };
   const pr = rows.map((r) => ({ ...r, pallet_id: r.pallet_tag }));
@@ -52,7 +67,7 @@ export function jobView(job, rows, checks, openRounds) {
   }
   let run = 0;
   const daily = Object.values(days).sort((a, b) => (a.date < b.date ? -1 : 1))
-    .map((x) => { run += x.packs_in; return { date: x.date, packs_in: x.packs_in, pass: x.pass, reject: x.reject, rows: x.rows, pallets: x.pallets.size, rooms: [...x.rooms], cumulative: run }; });
+    .map((x) => { run += x.packs_in; return { date: x.date, packs_in: x.packs_in, pass: x.pass, reject: x.reject, rows: x.rows, pallets: x.pallets.size, rooms: [...x.rooms], cumulative: run, photos: photos[x.date] || 0 }; });
   const sorted = sum(rows, 'packs_in'), pass = sum(rows, 'packs_pass'), reject = sum(rows, 'packs_reject');
   const expected = job.packs_expected ?? null;
   const recon = { expected, sorted, pass, reject, diff: expected == null ? null : expected - pass - reject,
@@ -68,6 +83,7 @@ export function jobView(job, rows, checks, openRounds) {
     if (expected == null) b.push('ยังไม่ได้ใส่ยอดรับเข้าคัด (ซอง) สำหรับกระทบยอด');
     else if (recon.diff !== 0) b.push(`ผลต่างกระทบยอด = ${recon.diff} (ยอดรับ − ผ่าน − คัดออก ต้องเท่ากับ 0)`);
     if (reject && !job.dispo_approved_by) b.push('ปลายทางสินค้าคัดออกยังไม่ได้รับอนุมัติจาก Head of Technical');
+    for (const d of daily) if (d.reject && d.photos < DAY_PHOTOS_MIN) b.push(`วันที่ ${d.date}: แนบรูปตำหนิที่พบอย่างน้อย ${DAY_PHOTOS_MIN} ภาพ (มี ${d.photos})`);
   }
   const byCode = R.rejectsByCode(rows); const rejectsByPoint = {};
   for (const r of rows) for (const x of JSON.parse(r.reject_codes || '[]')) { const p = x.point || R.checkpointOf(x.code); rejectsByPoint[p] = (rejectsByPoint[p] || 0) + x.qty; }
@@ -107,7 +123,10 @@ export function registerFgSort(app, h) {
     const checks = await all(db, 'SELECT * FROM fg_job_checks WHERE job_id = ? ORDER BY id', id);
     const openRounds = await all(db, `SELECT o.*, m.code room_code FROM fg_room_rounds o JOIN fg_rooms m ON m.id = o.room_id
       WHERE o.job_id = ? AND o.status = 'open' ORDER BY m.sort_order`, id);
-    return jobView(job, rows, checks, openRounds);
+    const ph = await all(db, `SELECT entity_id, COUNT(*) n FROM attachments WHERE entity = 'sort_day' AND entity_id LIKE ? AND status = 'ACTIVE' GROUP BY entity_id`, `${id}\_%`);
+    // LIKE treats _ as a wildcard: keep only exact "<job>_<date>" keys
+    const photos = Object.fromEntries(ph.filter((x) => x.entity_id.startsWith(`${id}_`)).map((x) => [x.entity_id.slice(String(id).length + 1), x.n]));
+    return jobView(job, rows, checks, openRounds, photos);
   }
   async function loadRoom(db, id) {
     const room = await one(db, 'SELECT * FROM fg_rooms WHERE id = ?', id);
@@ -135,9 +154,10 @@ export function registerFgSort(app, h) {
     if (dup) return dup.id;
     const exp = b.packs_expected === '' || b.packs_expected == null ? null : intOr(b.packs_expected, null);
     if (exp !== null && !(Number.isInteger(exp) && exp > 0)) fail(400, 'ยอดรับเข้าคัดต้องเป็นจำนวนเต็มมากกว่า 0');
-    const r = await db.prepare(`INSERT INTO fg_sort_jobs (product_name, product_code, lot_no, strict_mode, focus, packs_expected, note, created_by)
-      VALUES (?,?,?,?,?,?,?,?) RETURNING id`).bind(product, b.product_code || null, lot, b.strict_mode ? 1 : 0, b.focus || null, exp, b.note || null, u.id).first();
-    await audit(c, r.id, 'สร้างงานคัด', { product, product_code: b.product_code || null, lot_no: lot, strict: !!b.strict_mode, packs_expected: exp, focus: b.focus || null }).run();
+    const { mfd, bbd } = datesOf(b, fail);
+    const r = await db.prepare(`INSERT INTO fg_sort_jobs (product_name, product_code, lot_no, mfd, bbd, strict_mode, focus, packs_expected, note, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id`).bind(product, b.product_code || null, lot, mfd, bbd, b.strict_mode ? 1 : 0, b.focus || null, exp, b.note || null, u.id).first();
+    await audit(c, r.id, 'สร้างงานคัด', { product, product_code: b.product_code || null, lot_no: lot, mfd, bbd, strict: !!b.strict_mode, packs_expected: exp, focus: b.focus || null }).run();
     return r.id;
   }
   app.post('/api/fg/jobs', async (c) => {
@@ -162,6 +182,7 @@ export function registerFgSort(app, h) {
     if ('packs_expected' in b) { const e = b.packs_expected === '' || b.packs_expected == null ? null : intOr(b.packs_expected, null);
       if (e !== null && !(Number.isInteger(e) && e > 0)) fail(400, 'ยอดรับเข้าคัดต้องเป็นจำนวนเต็มมากกว่า 0'); p.packs_expected = e; }
     if ('focus' in b) p.focus = b.focus || null;
+    if ('mfd' in b || 'bbd' in b) { const d = datesOf({ mfd: 'mfd' in b ? b.mfd : v.job.mfd, bbd: 'bbd' in b ? b.bbd : v.job.bbd }, fail); p.mfd = d.mfd; p.bbd = d.bbd; }
     if ('strict_mode' in b) { if (!b.strict_mode && v.job.strict_mode && v.job.hold_decision === 'PC') fail(400, 'Head of Technical ตัดสินให้คัดเข้มงวด เปลี่ยนกลับไม่ได้'); p.strict_mode = b.strict_mode ? 1 : 0; }
     if (!Object.keys(p).length) fail(400, 'ไม่มีข้อมูลที่จะแก้');
     await commit(c, v.job, [patch(db, v.job.id, p), audit(c, v.job.id, 'แก้ไขข้อมูลงานคัด', p, b.reason)]);
@@ -172,7 +193,7 @@ export function registerFgSort(app, h) {
   app.get('/api/fg/rooms', async (c) => {
     const db = c.env.DB; const today = R.workDate();
     const rooms = await all(db, 'SELECT * FROM fg_rooms ORDER BY active DESC, sort_order, code');
-    const open = await all(db, `SELECT o.*, j.product_name, j.product_code, j.lot_no, j.status job_status, j.strict_mode, u.name started_name
+    const open = await all(db, `SELECT o.*, j.product_name, j.product_code, j.lot_no, j.mfd, j.bbd, j.status job_status, j.strict_mode, u.name started_name
       FROM fg_room_rounds o JOIN fg_sort_jobs j ON j.id = o.job_id LEFT JOIN users u ON u.id = o.started_by WHERE o.status = 'open'`);
     const last = await all(db, `SELECT o.room_id, o.job_id, j.product_name, j.lot_no, o.ended_at FROM fg_room_rounds o JOIN fg_sort_jobs j ON j.id = o.job_id
       WHERE o.id IN (SELECT MAX(id) FROM fg_room_rounds WHERE status = 'closed' GROUP BY room_id)`);
@@ -214,6 +235,7 @@ export function registerFgSort(app, h) {
     // validate before creating a new job so a refused start leaves nothing behind
     const last = await one(db, "SELECT o.job_id, j.product_name, j.lot_no FROM fg_room_rounds o JOIN fg_sort_jobs j ON j.id = o.job_id WHERE o.room_id = ? AND o.status = 'closed' ORDER BY o.id DESC LIMIT 1", room.id);
     let jobId = intOr(b.job_id, null);
+    const dates = datesOf(b, fail);
     if (!jobId) {
       reqStr(b.product_name, 'ชื่อสินค้า'); reqStr(b.lot_no, 'เลข Lot');
       const ex = await one(db, "SELECT id FROM fg_sort_jobs WHERE lot_no = ? AND lower(product_name) = lower(?) AND status IN ('open','hold')", String(b.lot_no).trim().toUpperCase(), String(b.product_name).trim());
@@ -221,6 +243,11 @@ export function registerFgSort(app, h) {
     }
     const changeTo = (id) => last && last.job_id !== id;
     if (last && (jobId ? changeTo(jobId) : true) && b.cleared !== true) fail(400, `ห้อง ${room.code} รอบก่อนคัด ${last.product_name} Lot ${last.lot_no} → เคลียร์ห้อง (ไม่มีซอง ฉลาก ลัง ของรอบก่อนค้าง) แล้วติ๊กยืนยันก่อนเริ่ม`);
+    if (jobId) { const j = await one(db, 'SELECT mfd, bbd FROM fg_sort_jobs WHERE id = ?', jobId);
+      if (j && j.mfd && dates.mfd && j.mfd !== dates.mfd) fail(400, `MFD ไม่ตรงกับงานคัดนี้ (${j.mfd}) · ถ้าคนละวันผลิตให้เปิดงานคัดใหม่`);
+      if (j && j.bbd && dates.bbd && j.bbd !== dates.bbd) fail(400, `BBD ไม่ตรงกับงานคัดนี้ (${j.bbd}) · ถ้าคนละวันผลิตให้เปิดงานคัดใหม่`);
+      if (j && !(j.mfd || dates.mfd) || j && !(j.bbd || dates.bbd)) fail(400, 'กรอก MFD และ BBD ของสินค้าที่ดึงเข้าห้อง'); }
+    else if (!dates.mfd || !dates.bbd) fail(400, 'กรอก MFD และ BBD ของสินค้าที่ดึงเข้าห้อง');
     if (!jobId) jobId = await createJob(c, b);
     const v = await load(db, jobId);
     if (v.job.status === 'hold') fail(400, `งานคัด ${v.job.product_name} Lot ${v.job.lot_no} ถูก Hold รอ Head of Technical ตัดสิน`);
@@ -228,7 +255,8 @@ export function registerFgSort(app, h) {
     const busy = await one(db, "SELECT m.code FROM fg_room_rounds o JOIN fg_rooms m ON m.id = o.room_id WHERE o.job_id = ? AND o.pallet_tag = ? AND o.status = 'open'", jobId, tag);
     if (busy) fail(400, `พาเลท ${tag} กำลังคัดอยู่ที่ห้อง ${busy.code}`);
     const change = changeTo(jobId); const u = c.get('user');
-    await commit(c, v.job, [
+    const fill = {}; if (!v.job.mfd && dates.mfd) fill.mfd = dates.mfd; if (!v.job.bbd && dates.bbd) fill.bbd = dates.bbd;
+    await commit(c, v.job, [...(Object.keys(fill).length ? [patch(db, jobId, fill)] : []),
       db.prepare('INSERT INTO fg_room_rounds (room_id, job_id, pallet_tag, cleared, started_by) VALUES (?,?,?,?,?)').bind(room.id, jobId, tag, change ? 1 : 0, u.id),
       audit(c, jobId, 'เริ่มรอบคัด', { room: room.code, pallet: tag, line_clearance: change ? `เคลียร์ห้องแล้ว (รอบก่อน ${last.product_name} Lot ${last.lot_no})` : null }),
     ]);

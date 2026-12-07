@@ -8,6 +8,8 @@ async function call(who, path, body, method) {
   if (body && /\/finish$/.test(path) && !('crew' in body)) body = { ...body, crew: CREW };
   if (body && /\/checks$/.test(path) && !('fail_points' in body) && (body.critical || body.major || body.minor)) body = { ...body, fail_points: [6] };
   if (body && body.crew === null) { body = { ...body }; delete body.crew; }
+  if (body && /\/start$/.test(path) && !('mfd' in body)) body = { ...body, mfd: '2026-11-15', bbd: '2027-03-14' };
+  if (body && body.mfd === null) { body = { ...body }; delete body.mfd; delete body.bbd; }
   const r = await fetch(B + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', cookie: jar[who] ? `sid=${jar[who]}` : '' }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) { const m = sc.match(/sid=([^;]*)/); if (m) jar[who] = m[1]; }
   return { s: r.status, j: await r.json().catch(() => ({})) };
@@ -30,6 +32,8 @@ for (const id of [v1, v2, v3, v4]) { await call('hot', `/fg/rooms/${id}`, { acti
 
 // job typed at the room (no receiving lot needed)
 const lotA = 'LA' + sfx, lotB = 'LB' + sfx;
+t('start needs MFD/BBD for a new job', /MFD/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true, mfd: null })).j.error || ''));
+t('BBD must be after MFD', /BBD/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true, mfd: '2027-01-01', bbd: '2026-01-01' })).j.error || ''));
 t('start needs product + Lot', (await call('ra', `/fg/rooms/${v1}/start`, { pallet_tag: 'P1', cleared: true })).s === 400);
 t('start needs pallet tag', (await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, cleared: true })).s === 400);
 t('warehouse role cannot start', (await call('rw', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true })).s === 403);
@@ -39,9 +43,11 @@ r = await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', produ
 t('start V1 with typed product/Lot creates the job', r.s === 200 && r.j.job_id, r.j);
 const jA = r.j.job_id;
 r = await call('ra', `/fg/jobs/${jA}`);
+t('job stores MFD/BBD from the room', r.j.job.mfd === '2026-11-15' && r.j.job.bbd === '2027-03-14', r.j.job);
 t('job stores Lot upper-case + tag upper-case', r.j.job.lot_no === lotA.toUpperCase() && r.j.openRounds[0]?.pallet_tag === 'P1', r.j.job);
 t('room busy: cannot start again', (await call('ra', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P2' })).s === 400);
 t('pallet busy: cannot go to another room', /กำลังคัดอยู่ที่ห้อง V1/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P1', cleared: true })).j.error || ''));
+t('different MFD for the same job refused', /MFD ไม่ตรง/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P2', cleared: true, mfd: '2026-11-16', bbd: '2027-03-14' })).j.error || ''));
 r = await call('ra', `/fg/rooms/${v2}/start`, { product_name: 'choco pie', lot_no: lotA, pallet_tag: 'P2', cleared: true });
 t('same product+Lot typed again reuses the job (V2)', r.s === 200 && r.j.job_id === jA, r.j);
 r = await call('ra', '/fg/jobs', { product_name: 'Chips', lot_no: lotB, packs_expected: 50, focus: 'm3' });
@@ -111,7 +117,11 @@ r = await call('ra', `/fg/jobs/${jA}`);
 t('recon diff 5 blocks release', r.j.recon.diff === 5 && r.j.releaseBlockers.some((b) => /ผลต่าง/.test(b)), r.j.recon);
 await call('ra', `/fg/jobs/${jA}`, { packs_expected: 200 }, 'PATCH');
 r = await call('ra', `/fg/jobs/${jA}`);
-t('rejects need approved destination', r.j.recon.diff === 0 && r.j.releaseBlockers.length === 1 && /ปลายทาง/.test(r.j.releaseBlockers[0]), r.j.releaseBlockers);
+t('rejects need approved destination + 2 defect photos of the day', r.j.recon.diff === 0 && r.j.releaseBlockers.length === 2 && /ปลายทาง/.test(r.j.releaseBlockers[0]) && /แนบรูปตำหนิ/.test(r.j.releaseBlockers[1]), r.j.releaseBlockers);
+const day = r.j.daily[0].date; const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+for (let i = 0; i < 2; i++) await call('ra', '/attachments', { entity: 'sort_day', entity_id: `${jA}_${day}`, name: `d${i}.png`, mime: 'image/png', data: PNG, caption: 'm3 ซองยับ' });
+r = await call('ra', `/fg/jobs/${jA}`);
+t('2 day photos clear the photo blocker', r.j.daily[0].photos === 2 && r.j.releaseBlockers.length === 1, r.j.releaseBlockers);
 t('QC cannot record destination', (await call('ra', `/fg/jobs/${jA}/disposition`, { destroy: 2 })).s === 403);
 t('destination sum must match', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 1 })).s === 400);
 t('destination recorded', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 0, secondary: 2, recipient: 'ร้านมือสอง' })).s === 200);
