@@ -135,6 +135,30 @@ export const CARTONS_PER_PALLET_PRESETS = [40, 60, 90, 104];
 export const GROUP_NAME = { 1: 'กลุ่มแรก', 2: 'กลุ่มกลาง', 3: 'กลุ่มท้าย' };
 export const LAYERS = ['ล่าง', 'กลาง', 'บน'];
 export const SORT_CHECKPOINTS = ['ซองนอก', 'วันที่', 'ฉลาก', 'รา', 'ซองดูดความชื้น', 'สินค้าด้านใน', 'ตำหนิที่แจ้งเพิ่ม'];
+/** FO-VPR-WH-02 section 2.1: the 7 checkpoints, the paper's "not accepted" criteria, and which defect codes each one catches. */
+export const CHECKPOINTS = [
+  { no: 1, name: 'บรรจุภัณฑ์ภายนอก', fail: 'ฉีก รั่ว ไม่ปิดผนึก ซองบวม ยุบ ผิดรูปผิดปกติ', codes: ['C6', 'M1', 'M2', 'm3', 'm4'] },
+  { no: 2, name: 'วันที่ผลิต / ควรบริโภคก่อน', fail: 'พิมพ์ซ้ำ เลือน ไม่ตรง LOT', codes: ['C8', 'C9', 'M4', 'M5', 'm1'] },
+  { no: 3, name: 'ฉลาก', fail: 'หลุด ไม่ตรง ฉลากอ่านไม่ได้ ผิดรายการ', codes: ['C10', 'C11', 'M6', 'm2'] },
+  { no: 4, name: 'การขึ้นรา', fail: 'มีเชื้อรา สปอร์ จุดรา ที่มองเห็นผ่านซอง', codes: ['C1'] },
+  { no: 5, name: 'ซองดูดความชื้น / แผ่นเอทานอล', fail: 'ไม่มี ฉีก ผงรั่ว จุดดำ', codes: ['C7', 'M3', 'M12'] },
+  { no: 6, name: 'ลักษณะสินค้าด้านใน', fail: 'แตกหัก ยุบ สี รูปทรง กลิ่น สิ่งแปลกปลอม', codes: ['C2', 'C3', 'C4', 'C5', 'M7', 'M8', 'M9', 'M10', 'M11', 'm5', 'm6'] },
+  { no: 7, name: 'ตำหนิที่แจ้งเพิ่ม / อื่น ๆ', fail: 'ตามที่หัวหน้าแจ้ง', codes: [] },
+];
+export const checkpointOf = (code) => CHECKPOINTS.find((c) => c.codes.includes(code))?.no || 7;
+/** Crew of one sorting round: a name per checkpoint (one person may cover several), the stacker, pieces per basket. */
+export function crewError(crew) {
+  if (!crew) return null;
+  const pts = crew.points || {};
+  for (const k of Object.keys(pts)) if (!CHECKPOINTS.some((c) => String(c.no) === k)) return `จุดตรวจ ${k} ไม่มีในแบบฟอร์ม`;
+  if (Object.values(pts).some((v) => String(v || '').length > 40) || String(crew.stacker || '').length > 40) return 'ชื่อพนักงานยาวเกิน 40 ตัวอักษร';
+  if (crew.basket_pcs != null && crew.basket_pcs !== '' && !(Number.isInteger(Number(crew.basket_pcs)) && Number(crew.basket_pcs) > 0)) return 'จำนวนชิ้นต่อตะกร้าต้องเป็นจำนวนเต็มมากกว่า 0';
+  return null;
+}
+export function crewNames(crew) {
+  if (!crew) return [];
+  return [...new Set([...Object.values(crew.points || {}), crew.stacker].map((v) => String(v || '').trim()).filter(Boolean))];
+}
 export const WI_NO_RESAVE = 'บันทึกผลพาเลทนี้แล้ว ห้ามบันทึกซ้ำหรือแก้ไขเพื่อเปลี่ยนผล (WI-VPR-WH-01 ข้อ 5.7.3)';
 
 // Role mapping onto the QMS-VPR role system: qc = QC, qc_lead = QCH, head_tech = HOT

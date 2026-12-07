@@ -22,7 +22,7 @@ shell = function shell(content) {
     <main class="fg-main"><div id="page">${content}</div></main>
     <nav class="fg-tabs">${tab('#/fg', '📋', 'ตู้ / งานค้าง', home && f !== 'hold' && f !== 'released', 'data-fgtab="open"')}
       ${worker ? tab('#/fg/new', '➕', 'ตรวจรับตู้ใหม่', h === '#/fg/new') : ''}
-      ${tab('#/fg/sort', '✂', 'คัด 100%', h.startsWith('#/fg/sort'))}
+      ${tab('#/fg/sort', '✂', 'คัด 100%', h.startsWith('#/fg/sort') || h.startsWith('#/fg/room') || h.startsWith('#/fg/job'))}
       ${tab('#/fg', '⛔', 'Hold', h === '#/fg' && f === 'hold', 'data-fgtab="hold"')}
       ${tab('#/fg', '✅', 'ปล่อยแล้ว', h === '#/fg' && f === 'released', 'data-fgtab="released"')}</nav>`;
 };
