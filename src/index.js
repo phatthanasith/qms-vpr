@@ -7,7 +7,7 @@ import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
-import { registerFg, FG_MIGRATION, FG_V5 } from './fg.js';
+import { registerFg, FG_MIGRATION, FG_V5, FG_V7 } from './fg.js';
 import { migrateV4, applyMasterList } from './docmap.js';
 import { migrateV5 } from './rev00.js';
 import { registerDocControl, DC_V6, FILL_DIST } from './doccontrol.js';
@@ -171,6 +171,12 @@ const MIGRATIONS = [
   // v6 = document control & DAR for every department (4-step workflow, distribution/recall, external docs, retraining)
   { v: 6, apply: async (db) => {
     for (const sql of DC_V6) {
+      try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+    }
+  } },
+  // v7 = FG: one container check for many items/lots (fg_containers), 100% sorting recorded per working day
+  { v: 7, apply: async (db) => {
+    for (const sql of FG_V7) {
       try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
     }
   } },

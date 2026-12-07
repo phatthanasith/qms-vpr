@@ -57,6 +57,58 @@ export const CONTAINER_CHECKS = [
   { key: 'coa', sec: 2, label: 'COA / Health Certificate (เฉพาะรายการที่ Spec หรือลูกค้ากำหนด)', ref: 'ข้อ 6', fail: 'DOCS', na: true },
 ];
 // Lots recorded before the Rev.00 paper form (8 items) keep their own labels for display and printing.
+// Container-level checks are made once per container (part A header); item checks once per FG item / lot line.
+export const ITEM_CHECK_KEYS = ['permit', 'label', 'fda', 'allergen', 'coa'];
+export const isItemCheck = (key) => ITEM_CHECK_KEYS.includes(key);
+export const CONTAINER_ONLY_CHECKS = CONTAINER_CHECKS.filter((c) => !isItemCheck(c.key));
+export const ITEM_CHECKS = CONTAINER_CHECKS.filter((c) => isItemCheck(c.key));
+
+/** Outcome of the container-level part only (no item checks, no shelf life). Same shape as containerOutcome. */
+export function containerOnlyOutcome(checks) {
+  const holds = [], docs = [], stricts = [];
+  for (const c of CONTAINER_ONLY_CHECKS) {
+    const v = checks?.[c.key];
+    if (v !== true && v !== false) throw new Error(`กรุณาตรวจให้ครบทุกข้อ: ${c.label}`);
+    if (!v) (c.fail === 'HOLD' ? holds : c.fail === 'DOCS' ? docs : stricts).push(c);
+  }
+  const reasons = [];
+  if (holds.length) reasons.push('ใบตรวจตู้ไม่ผ่าน: ' + holds.map((c) => `${c.label} (${c.ref})`).join(', '));
+  if (docs.length) reasons.push('Hold รอเอกสาร: ' + docs.map((c) => c.label).join(', '));
+  return { hold: reasons.length > 0, strict: stricts.length > 0, reason: reasons.join(' · ') || null,
+    strictReason: stricts.length ? 'สภาพภายในตู้ไม่ปกติ → ตรวจแบบเข้มงวด: ' + stricts.map((c) => c.label).join(', ') : null };
+}
+
+/** Bangkok calendar date (YYYY-MM-DD) of an ISO / SQLite UTC timestamp, for daily sorting records. */
+export function workDate(ts) {
+  const d = ts ? new Date(String(ts).replace(' ', 'T') + (/[zZ+]/.test(String(ts).slice(10)) ? '' : 'Z')) : new Date();
+  return new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+}
+
+/** Sorting progress for one lot: per-pallet packs to sort / sorted / left, per-day totals, running totals. */
+export function sortProgress(lot, pallets, sortRows) {
+  const per = pallets.map((p) => {
+    const rows = sortRows.filter((r) => r.pallet_id === p.id);
+    const toSort = p.cartons * lot.packs_per_carton - p.plan_opened;
+    const sorted = rows.reduce((a, r) => a + r.packs_in, 0);
+    return { pallet_id: p.id, pallet_no: p.pallet_no, toSort, sorted, left: toSort - sorted,
+      pass: rows.reduce((a, r) => a + r.packs_pass, 0), reject: rows.reduce((a, r) => a + r.packs_reject, 0),
+      state: sorted === 0 ? 'wait' : sorted < toSort ? 'doing' : 'done' };
+  });
+  const days = {};
+  for (const r of sortRows) {
+    const d = r.work_date || workDate(r.created_at);
+    const x = (days[d] ||= { date: d, packs_in: 0, pass: 0, reject: 0, rows: 0, pallets: new Set() });
+    x.packs_in += r.packs_in; x.pass += r.packs_pass; x.reject += r.packs_reject; x.rows += 1; x.pallets.add(r.pallet_id);
+  }
+  let run = 0;
+  const daily = Object.values(days).sort((a, b) => (a.date < b.date ? -1 : 1)).map((x) => {
+    run += x.packs_in; return { date: x.date, packs_in: x.packs_in, pass: x.pass, reject: x.reject, rows: x.rows, pallets: x.pallets.size, cumulative: run };
+  });
+  const total = per.reduce((a, p) => a + p.toSort, 0), sorted = per.reduce((a, p) => a + p.sorted, 0);
+  return { pallets: per, daily, total, sorted, left: total - sorted, pct: total ? Math.round((sorted / total) * 1000) / 10 : 0,
+    palletsDone: per.filter((p) => p.state === 'done').length };
+}
+
 export const LEGACY_CONTAINER_LABELS = {
   seal: 'เลขซีลตรงเอกสาร ไม่มีรอยตัด งัด หรือซีลซ้อน', clean: 'ภายในตู้แห้ง สะอาด ไม่มีคราบน้ำ ราดำ', pest: 'ไม่มีแมลง มูลสัตว์ หรือร่องรอยสัตว์',
   odor: 'ไม่มีกลิ่นผิดปกติหรือกลิ่นสารเคมี', docs: 'CI/PI, Packing List ตรงกับสินค้า (Lot, MFD, BBF, จำนวน)', label: 'ฉลากไทย เลข อย. สารก่อภูมิแพ้ ตรงกับฉลากที่อนุมัติ',

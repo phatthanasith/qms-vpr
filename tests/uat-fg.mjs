@@ -43,7 +43,7 @@ t('missing check refused', (await mk('fqa', { lot_no: 'X', packs_per_carton: 48,
 const L1 = await mk('fqa', { lot_no: `L1-${sfx}`, packs_per_carton: 48, total_cartons: 200, cartons_per_pallet: 40 });
 t('lot 1 created with 5 pallets', L1.s === 200 && L1.j.pallets.length === 5 && L1.j.lot.n_unopened === 80, L1);
 t('plan stored 16×5 / 3,3,3,2,2', L1.j.pallets.map((p) => p.plan_unopened).join() === '16,16,16,16,16' && L1.j.pallets.map((p) => p.plan_opened).join() === '3,3,3,2,2');
-t('audit: container check + plan', L1.j.lot && (await call('fqa', `/fg/lots/${L1.j.lot.id}`)).j.history.map((h) => h.action).join() === 'ตรวจตู้,สร้างแผนการสุ่ม');
+t('audit: container check + plan', L1.j.lot && (await call('fqa', `/fg/lots/${L1.j.lot.id}`)).j.history.map((h) => h.action).join() === 'ตรวจตู้,เพิ่มรายการในตู้,สร้างแผนการสุ่ม');
 const id1 = L1.j.lot.id;
 const insp = (who, lotId, p, findings = [], extra = {}) => call(who, `/fg/lots/${lotId}/pallets/${p.id}/inspect`, { findings, tasted_ok: p.plan_taste ? true : undefined, ...extra });
 let r = await insp('fqa', id1, L1.j.pallets[0], [{ code: 'C1', qty: 1, mode: 'unopened' }]);

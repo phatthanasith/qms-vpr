@@ -12,6 +12,7 @@ shell = function shell(content) {
   const h = (location.hash || '#/fg').split('?')[0];
   const f = sessionStorage.fgFilter || 'open';
   const worker = ['QC', 'QCH', 'HOT'].includes(ME?.role);
+  const home = h === '#/fg' || h.startsWith('#/fg/container') || h === '#/fg/lot';
   const tab = (href, icon, label, on, attrs = '') => `<a href="${href}" class="${on ? 'on' : ''}" ${attrs}><span aria-hidden="true">${icon}</span>${label}</a>`;
   return `<header class="fg-top"><a class="brand" href="#/fg"><img src="/vpr-logo.png" alt=""><span>ตรวจรับ & คัด FG<small>FO-VPR-WH-01/02</small></span></a>
       <span class="sp"></span><span class="who">${esc(ME.name)}<small>${esc(ME.roleName)}</small></span>
@@ -19,8 +20,9 @@ shell = function shell(content) {
     <nav class="fg-sheet" id="side"><a href="${MAIN_APP}">🏠 กลับระบบ QMS หลัก (โมดูลทั้งหมด)</a><a href="${MAIN_APP}#/ncr">⛔ Hold / NCR ทั้งระบบ</a>
       <a href="${MAIN_APP}#/trace">🔎 สอบกลับ / Mock recall</a><a href="#" id="logout">ออกจากระบบ</a></nav>
     <main class="fg-main"><div id="page">${content}</div></main>
-    <nav class="fg-tabs">${tab('#/fg', '📋', 'งานค้าง', h === '#/fg' && f !== 'hold' && f !== 'released', 'data-fgtab="open"')}
+    <nav class="fg-tabs">${tab('#/fg', '📋', 'ตู้ / งานค้าง', home && f !== 'hold' && f !== 'released', 'data-fgtab="open"')}
       ${worker ? tab('#/fg/new', '➕', 'ตรวจรับตู้ใหม่', h === '#/fg/new') : ''}
+      ${tab('#/fg/sort', '✂', 'คัด 100%', h.startsWith('#/fg/sort'))}
       ${tab('#/fg', '⛔', 'Hold', h === '#/fg' && f === 'hold', 'data-fgtab="hold"')}
       ${tab('#/fg', '✅', 'ปล่อยแล้ว', h === '#/fg' && f === 'released', 'data-fgtab="released"')}</nav>`;
 };
