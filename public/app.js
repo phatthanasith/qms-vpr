@@ -590,6 +590,7 @@ PAGES['#/master'] = async () => {
       <p class="muted">คัดลอกคอลัมน์จาก Excel แล้ววางในช่องนี้ (มีแถวหัวตารางหรือไม่ก็ได้) หรือเลือกไฟล์ .csv · ลำดับคอลัมน์: <b>รหัส · ชื่อไทย · ชื่ออังกฤษ</b> · ถ้ามีหัวตาราง ระบบอ่านคอลัมน์ "อายุสินค้า (วัน)", "อย.", "สารก่อภูมิแพ้" ให้ด้วย · รหัสที่มีอยู่แล้วจะอัปเดตชื่อ ไม่สร้างซ้ำ</p>
       <textarea id="skuPaste" rows="6" style="width:100%;font-family:monospace" placeholder="1IUMB06001	ยูมิยูมิ มินิครีมเค้ก 40 กรัม	UmiUmi Mini Cream Cake 40g."></textarea>
       <div class="row"><input type="file" id="skuFile" accept=".csv,.tsv,.txt"><button type="button" id="skuPrev">ตรวจรายการ</button></div><div id="skuOut"></div></details>` : ''}
+    ${tab === 'skus' ? `<details class="card" id="slBox"><summary><b>อายุสินค้าจากข้อมูลจริง (BBD − MFD)</b> คำนวณจาก MFD/BBD ที่กรอกในงานคัดและตรวจรับตู้ · QA ตรวจแล้วกดยืนยันลงทะเบียน</summary><div id="slOut" class="muted">กำลังโหลด…</div></details>` : ''}
     ${can('master') && tab === 'customers' ? `<details class="card"><summary><b>นำเข้าทะเบียนลูกค้าจาก Excel / CSV</b> (Customer code · ชื่อลูกค้า)</summary>
       <p class="muted">คัดลอก 2 คอลัมน์ <b>Code · New Name</b> จากไฟล์ VPR Customer-Code แล้ววางในช่องนี้ (มีแถวหัวตารางหรือไม่ก็ได้) หรือเลือกไฟล์ .csv · รหัสที่มีอยู่แล้วจะอัปเดตชื่อ ไม่สร้างซ้ำ · ลูกค้าใหม่ใช้เกณฑ์อายุคงเหลือ 50% ตั้งต้น แก้รายลูกค้าได้ภายหลัง</p>
       <textarea id="skuPaste" rows="6" style="width:100%;font-family:monospace" placeholder="CTTRHR-001	บริษัท เรืองหิรัญการบัญชีและกฎหมาย จำกัด"></textarea>
@@ -601,6 +602,27 @@ PAGES['#/master'].bind = (root) => {
   const tab = sessionStorage.mTab || 'skus';
   $$('[data-mt]', root).forEach((b) => (b.onclick = () => { sessionStorage.mTab = b.dataset.mt; route(); }));
   const f = $('#mf', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api(`/master/${tab}`, { body: formData(f) }), 'เพิ่มแล้ว'); };
+  const slb = $('#slBox', root);
+  if (slb) slb.addEventListener('toggle', async () => {
+    if (!slb.open || slb.dataset.done) return; slb.dataset.done = 1;
+    const out = $('#slOut', root);
+    try {
+      const r = await api('/master/shelf-life');
+      const mo = (d) => `${d} วัน (~${(d / 30.44).toFixed(1)} เดือน)`;
+      out.className = '';
+      out.innerHTML = (r.items.length ? `<p class="muted">ค่าที่เสนอ = ค่าที่พบบ่อยที่สุด · ต่างกัน 1–3 วันเป็นปกติ (เดือนมี 28–31 วัน) · ถ้าต่างกันมาก ให้ตรวจฉลาก/COA ก่อนยืนยัน${r.uncoded ? ` · มี ${r.uncoded} Lot ที่ไม่มีรหัสสินค้า จึงไม่นับ` : ''}</p>`
+        + tbl([['รหัส', (x) => `<span class="mono">${esc(x.code)}</span>`], ['ชื่อสินค้า', (x) => `${esc(x.name)}${x.in_master ? '' : ' <span class="badge">ไม่อยู่ในทะเบียน</span>'}`],
+          ['Lot', (x) => x.n], ['ค่าที่พบบ่อย', (x) => mo(x.mode)], ['ต่ำสุด–สูงสุด', (x) => `${x.min}–${x.max}${x.max - x.min > 7 ? ' <span class="badge">ต่างกันมาก</span>' : ''}`],
+          ['Lot ที่ใช้คำนวณ', (x) => `<small>${x.lots.map((l) => `${esc(l.lot_no)}: ${fmtDate(l.mfd)}→${fmtDate(l.bbd)} = ${l.days}`).join('<br>')}</small>`],
+          ['ในทะเบียนตอนนี้', (x) => (x.in_master ? `${x.shelf_life_days} วัน${x.shelf_life_days === x.mode ? ' ✓' : ''}` : '—')],
+          ['', (x) => (can('master') && x.in_master ? `<span class="row"><input type="number" min="1" max="3650" value="${x.mode}" style="width:90px" data-sld="${esc(x.code)}"><button type="button" class="sm" data-slc="${esc(x.code)}">ยืนยัน</button></span>` : '')]], r.items)
+        : '<p class="muted">ยังไม่มี Lot ที่กรอกทั้ง MFD และ BBD</p>');
+      $$('[data-slc]', out).forEach((b) => (b.onclick = () => {
+        const days = +$(`[data-sld="${CSS.escape(b.dataset.slc)}"]`, out).value;
+        act(() => api('/master/shelf-life/confirm', { body: { code: b.dataset.slc, days } }), `บันทึกอายุสินค้า ${b.dataset.slc} = ${days} วันแล้ว`);
+      }));
+    } catch (e) { out.textContent = e.message; }
+  });
   const sp = $('#skuPrev', root);
   if (sp) {
     $('#skuFile', root).onchange = async (e) => { const file = e.target.files[0]; if (file) $('#skuPaste', root).value = await file.text(); };
