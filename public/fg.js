@@ -343,13 +343,13 @@ function progressCard() {
   const stTh = { wait: '<span class="fg-tag">รอคัด</span>', doing: '<span class="fg-tag warn">กำลังคัด</span>', done: '<span class="fg-tag ok">คัดครบ</span>' };
   const pal = pg.pallets.map((p) => `<tr><td class="mono">${p.pallet_no}</td><td>${stTh[p.state]}</td><td class="mono">${num(p.sorted)} / ${num(p.toSort)}</td>
     <td class="mono">${num(p.left)}</td><td class="mono">${num(p.pass)}</td><td class="mono">${num(p.reject)}</td></tr>`).join('');
-  const days = pg.daily.map((x, i) => `<tr class="${x.date === today ? 'sel' : ''}"><td class="mono">วันที่ ${i + 1}</td><td class="mono">${fmtDate(x.date)}${x.date === today ? ' (วันนี้)' : ''}</td><td class="mono">${x.pallets}</td><td class="mono">${x.rows}</td>
-    <td class="mono">${num(x.packs_in)}</td><td class="mono">${num(x.pass)}</td><td class="mono">${num(x.reject)}</td><td class="mono"><b>${num(x.cumulative)}</b> (${pg.total ? Math.round((x.cumulative / pg.total) * 1000) / 10 : 0}%)</td></tr>`).join('');
+  const days = pg.daily.map((x, i) => `<tr class="${x.date === today ? 'sel' : ''}"><td class="mono">${fmtDate(x.date)}<br><small class="muted">วันที่ ${i + 1}${x.date === today ? ' · วันนี้' : ''}</small></td><td class="mono">${num(x.packs_in)}</td>
+    <td class="mono"><b>${num(x.cumulative)}</b><br><small class="muted">${pg.total ? Math.round((x.cumulative / pg.total) * 1000) / 10 : 0}%</small></td><td class="mono">${num(x.pass)}</td><td class="mono">${num(x.reject)}</td><td class="mono">${x.pallets}</td><td class="mono">${x.rows}</td></tr>`).join('');
   return `<div class="card"><h2 style="margin-top:0">ความคืบหน้าการคัด</h2>
     ${pbar(pg.pct, `คัดแล้ว ${num(pg.sorted)} / ${num(pg.total)} ซอง (${pg.pct}%) · เหลือ ${num(pg.left)} · พาเลทครบ ${pg.palletsDone}/${pg.pallets.length}`)}
     <div class="fg-two"><div><h3>รายพาเลท</h3><div class="tbl"><table><thead><tr><th>พาเลท</th><th>สถานะ</th><th>คัดแล้ว / ต้องคัด</th><th>เหลือ</th><th>ผ่าน</th><th>คัดออก</th></tr></thead><tbody>${pal}</tbody></table></div>
       <p class="muted" style="font-size:12px">ต้องคัด = ลัง × ซอง/ลัง − ซองที่เปิดตอนสุ่ม · พาเลทที่ค้างข้ามคืนให้ติดป้ายสถานะ (รอคัด / กำลังคัด / คัดแล้ว) ที่พาเลท</p></div>
-    <div><h3>สรุปรายวัน (ยอดสะสม)</h3>${days ? `<div class="tbl"><table><thead><tr><th></th><th>วันที่</th><th>พาเลท</th><th>รอบ</th><th>คัด</th><th>ผ่าน</th><th>คัดออก</th><th>สะสม</th></tr></thead><tbody>${days}</tbody></table></div>` : '<div class="muted">ยังไม่เริ่มคัด</div>'}</div></div></div>`;
+    <div><h3>สรุปรายวัน (ยอดสะสม)</h3>${days ? `<div class="tbl"><table><thead><tr><th>วันที่คัด</th><th>คัด</th><th>สะสม</th><th>ผ่าน</th><th>คัดออก</th><th>พาเลท</th><th>รอบ</th></tr></thead><tbody>${days}</tbody></table></div>` : '<div class="muted">ยังไม่เริ่มคัด</div>'}</div></div></div>`;
 }
 PAGES['#/fg/sort/lot'] = async () => {
   const lot = await loadLot();
