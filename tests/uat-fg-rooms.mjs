@@ -63,7 +63,8 @@ r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 60, reject_codes: [
 t('crew stored with staff count (distinct names)', r.j.rows[0].staff_count === 4 && JSON.parse(r.j.rows[0].crew).points['2'] === 'แบ๋ว' && JSON.parse(r.j.rows[0].crew).basket_pcs === 64, r.j.rows[0]);
 t('rejects grouped by checkpoint (m3 → 1)', r.j.rejectsByPoint['1'] === 2, r.j.rejectsByPoint);
 await call('rb', `/fg/rooms/${v4}/start`, { product_name: 'Total test', lot_no: 'T' + sfx, pallet_tag: 'T1', cleared: true });
-const rt = await call('rb', `/fg/rooms/${v4}/finish`, { packs_total: 50, reject_codes: [{ code: 'm5', qty: 3, point: 7 }] });
+const rt = await call('rb', `/fg/rooms/${v4}/finish`, { packs_total: 50, reject_codes: [{ code: 'm5', qty: 3, point: 7 }], crew: { ...CREW, nd: [1, 2, 7, 9] } });
+t('Not Detect stored per checkpoint (not on a point with rejects, not unknown)', JSON.stringify(JSON.parse(rt.j.rows.at(-1).crew).nd) === '[1,2]', rt.j.rows.at(-1).crew);
 t('packs_total → pass = total − rejects, reject kept on row 7', rt.j.rows.at(-1).packs_pass === 47 && rt.j.rows.at(-1).packs_in === 50 && rt.j.rejectsByPoint['7'] === 3, rt.j.rows.at(-1));
 t('board remembers room crew', (await call('ra', '/fg/rooms')).j.rooms.find((x) => x.code === 'V1').crew?.stacker === 'ต้อม');
 t('finish V1 partial: row with room + pallet', r.s === 200 && r.j.rows[0].room_code === 'V1' && r.j.rows[0].packs_in === 62 && r.j.rows[0].pallet_tag === 'P1', r.j.rows);

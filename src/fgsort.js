@@ -264,7 +264,8 @@ export function registerFgSort(app, h) {
     const crewIn = b.crew && typeof b.crew === 'object' ? b.crew : null;
     const ce = R.crewError(crewIn); if (ce) fail(400, ce);
     const crew = crewIn ? { points: Object.fromEntries(Object.entries(crewIn.points || {}).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v)),
-      stacker: String(crewIn.stacker || '').trim() || null, basket_pcs: crewIn.basket_pcs ? Number(crewIn.basket_pcs) : null } : null;
+      stacker: String(crewIn.stacker || '').trim() || null, basket_pcs: crewIn.basket_pcs ? Number(crewIn.basket_pcs) : null,
+      nd: [...new Set((Array.isArray(crewIn.nd) ? crewIn.nd : []).map(Number))].filter((n) => R.CHECKPOINTS.some((c) => c.no === n) && !codes.some((x) => x.point === n)) } : null;
     const names = R.crewNames(crew);
     if (!names.length) fail(400, 'กรอกชื่อพนักงานคัดอย่างน้อย 1 จุดตรวจ (ใบ FO-VPR-WH-02 ข้อ 2.1)');
     if (packsIn < 1) fail(400, 'ยังไม่มีจำนวนที่คัด');

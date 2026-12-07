@@ -811,8 +811,8 @@ PAGES['#/fg/room'] = async () => {
       ${R.CHECKPOINTS.map((c) => `<div class="fg-cp" data-cp="${c.no}"><div class="fg-cphead"><b>${c.no}. ${esc(c.name)}</b><small class="muted">ไม่ยอมรับ: ${esc(c.fail)}</small><span class="fg-cpsum mono" data-cpsum="${c.no}"></span></div>
         <label>พนักงานคัด<input name="cp${c.no}" list="fgcrewnames" maxlength="40" value="${esc(crew.points?.[c.no] || '')}" placeholder="ชื่อพนักงาน"></label>
         <div data-cplist="${c.no}"></div>
-        <div class="row"><select data-cpsel="${c.no}">${(c.codes.length ? c.codes.map((x) => R.DEFECT[x]) : R.DEFECTS).map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
-          <button type="button" class="fg-btn sm" data-cpadd="${c.no}">+ ตำหนิที่พบ</button></div></div>`).join('')}
+        <div class="row"><select data-cpsel="${c.no}"><option value="ND">ไม่พบ (Not Detect)</option>${(c.codes.length ? c.codes.map((x) => R.DEFECT[x]) : R.DEFECTS).map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
+          <button type="button" class="fg-btn sm" data-cpadd="${c.no}">+ บันทึก</button></div></div>`).join('')}
       <div class="fg-grid" style="margin-top:10px"><label>ผู้เรียงลงตะกร้า<input name="stacker" list="fgcrewnames" maxlength="40" value="${esc(crew.stacker || '')}"></label>
         <label>จำนวนชิ้น / ตะกร้า<input name="basket_pcs" inputmode="numeric" class="mono" value="${esc(crew.basket_pcs ?? '')}"></label></div>
       <div class="fg-sec"><h3>จำนวนซองทั้งหมดที่คัดในรอบนี้</h3>${stepper('packs_total', 0, 0)}
@@ -844,16 +844,24 @@ PAGES['#/fg/room'].bind = (root) => {
     const sums = () => { const rej = entries().reduce((a, x) => a + x.qty, 0); const t = total();
       for (const c of R.CHECKPOINTS) { const n = entries().filter((x) => x.point === c.no).reduce((a, x) => a + x.qty, 0); $(`[data-cpsum="${c.no}"]`, ff).textContent = n ? `คัดออก ${num(n)} ชิ้น` : ''; }
       $('#fgrsum', ff).innerHTML = `<div><small>ทั้งหมด</small><b>${num(t)}</b></div><div>−</div><div><small>คัดออก</small><b>${num(rej)}</b></div><div>=</div><div class="${t >= rej ? 'ok' : 'bad'}"><small>ผ่าน</small><b>${num(t - rej)}</b></div>`; };
-    const draw = (no) => { $(`[data-cplist="${no}"]`, ff).innerHTML = Object.entries(RM.codes).filter(([k]) => k.startsWith(no + ':')).map(([k, qty]) => { const code = k.split(':')[1];
+    RM.nd ||= {};
+    const draw = (no) => { $(`[data-cplist="${no}"]`, ff).innerHTML = (RM.nd[no] ? `<div class="row" style="justify-content:space-between;margin:4px 0"><span class="fg-ck ok">✓ ไม่พบ (Not Detect)</span><button type="button" class="fg-btn sm" data-ndx="${no}">ลบ</button></div>` : '') + Object.entries(RM.codes).filter(([k, q]) => k.startsWith(no + ':') && (q > 0 || !RM.nd[no])).map(([k, qty]) => { const code = k.split(':')[1];
       return `<div class="fg-frow"><span class="fg-code ${sevCls(code)}">${code}</span><span>${esc(R.DEFECT[code].name)}</span>${stepper('rc:' + k, qty, 0)}</div>`; }).join(''); sums(); };
     R.CHECKPOINTS.forEach((c) => draw(c.no));
-    $$('[data-cpadd]', ff).forEach((b) => (b.onclick = () => { const no = b.dataset.cpadd; const k = `${no}:${$(`[data-cpsel="${no}"]`, ff).value}`; RM.codes[k] = (RM.codes[k] || 0) + 1; draw(no); }));
+    $$('[data-cpadd]', ff).forEach((b) => (b.onclick = () => { const no = b.dataset.cpadd; const v = $(`[data-cpsel="${no}"]`, ff).value;
+      if (v === 'ND') { RM.nd[no] = true; for (const k of Object.keys(RM.codes)) if (k.startsWith(no + ':')) RM.codes[k] = 0; }
+      else { RM.nd[no] = false; const k = `${no}:${v}`; RM.codes[k] = (RM.codes[k] || 0) + 1; }
+      draw(no); }));
+    ff.addEventListener('click', (e) => { const x = e.target.closest('[data-ndx]'); if (x) { RM.nd[x.dataset.ndx] = false; draw(x.dataset.ndx); } });
     wireSteppers(ff, (key, v, src) => { if (key.startsWith('rc:')) { const k = key.slice(3); RM.codes[k] = v; if (v <= 0 && src === 'click') delete RM.codes[k]; if (src === 'click') draw(k.split(':')[0]); else sums(); } else sums(); });
     ff.addEventListener('input', (e) => { if (e.target.matches('[data-num="packs_total"]')) sums(); });
     ff.onsubmit = (e) => {
       e.preventDefault(); const fd = formData(ff);
-      const crew = { points: Object.fromEntries(R.CHECKPOINTS.map((c) => [c.no, (fd['cp' + c.no] || '').trim()])), stacker: (fd.stacker || '').trim(), basket_pcs: fd.basket_pcs || null };
-      const rej = entries(); const nRej = rej.reduce((a, x) => a + x.qty, 0); const t = total();
+      const rej = entries();
+      const crew = { points: Object.fromEntries(R.CHECKPOINTS.map((c) => [c.no, (fd['cp' + c.no] || '').trim()])), stacker: (fd.stacker || '').trim(), basket_pcs: fd.basket_pcs || null,
+        nd: R.CHECKPOINTS.filter((c) => RM.nd[c.no] && !rej.some((x) => x.point === c.no)).map((c) => c.no) };
+      const open = R.CHECKPOINTS.filter((c) => crew.points[c.no] && !crew.nd.includes(c.no) && !rej.some((x) => x.point === c.no)).map((c) => c.no);
+      if (open.length) return toast(`จุด ${open.join(', ')} มีชื่อพนักงานแต่ยังไม่ได้บันทึกผล → เลือก "ไม่พบ (Not Detect)" หรือตำหนิที่พบ`, true); const nRej = rej.reduce((a, x) => a + x.qty, 0); const t = total();
       if (!R.crewNames(crew).length) return toast('กรอกชื่อพนักงานอย่างน้อย 1 จุดตรวจ', true);
       if (t < 1) return toast('กรอกจำนวนซองทั้งหมดที่คัดในรอบนี้', true);
       if (t < nRej) return toast(`จำนวนซองทั้งหมด (${t}) น้อยกว่ายอดคัดออก (${nRej})`, true);
@@ -863,7 +871,7 @@ PAGES['#/fg/room'].bind = (root) => {
         <div>${jobName(o)} · Lot ${mono(o.lot_no)} · พาเลท <b class="mono">${esc(o.pallet_tag)}</b> · ${esc(fd.started || '')}–${esc(fd.finished || '')}</div>
         <div class="tbl"><table><thead><tr><th>จุดตรวจ</th><th>พนักงาน</th><th>ตำหนิที่พบ</th><th>คัดออก</th></tr></thead><tbody>
         ${R.CHECKPOINTS.map((c) => { const m = rej.filter((x) => x.point === c.no); return `<tr><td>${c.no}. ${esc(c.name)}</td><td>${esc(crew.points[c.no] || '-')}</td>
-          <td>${m.map((x) => `${x.code} ${esc(R.DEFECT[x.code].name)} ×${x.qty}`).join('<br>') || '-'}</td><td class="mono">${m.length ? num(m.reduce((a, x) => a + x.qty, 0)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
+          <td>${m.map((x) => `${x.code} ${esc(R.DEFECT[x.code].name)} ×${x.qty}`).join('<br>') || (crew.nd.includes(c.no) ? 'ไม่พบ (ND)' : '-')}</td><td class="mono">${m.length ? num(m.reduce((a, x) => a + x.qty, 0)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
         <div>ผู้เรียงลงตะกร้า: <b>${esc(crew.stacker || '-')}</b> · ${crew.basket_pcs ? num(crew.basket_pcs) + ' ชิ้น/ตะกร้า' : ''} · พนักงาน ${R.crewNames(crew).length} คน</div>
         <div class="fg-recon" style="margin:8px 0"><div><small>ทั้งหมด</small><b>${num(t)}</b></div><div>−</div><div><small>คัดออก</small><b>${num(nRej)}</b></div><div>=</div><div class="ok"><small>ผ่าน</small><b>${num(t - nRej)}</b></div></div>
         ${crit.length ? `<div class="alert red">พบ ${crit.map((x) => x.code).join(', ')} (Critical) → บันทึกแล้วระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>` : ''}
@@ -871,7 +879,7 @@ PAGES['#/fg/room'].bind = (root) => {
       $('#fgrback', box).onclick = closeModal;
       $('#fgrok', box).onclick = async () => {
         const body = { packs_total: t, started: fd.started, finished: fd.finished, note: fd.note, crew, reject_codes: rej };
-        try { const r = await api(`/fg/rooms/${id}/finish`, { body }); closeModal(); RM.codes = {}; RM.room = null;
+        try { const r = await api(`/fg/rooms/${id}/finish`, { body }); closeModal(); RM.codes = {}; RM.nd = {}; RM.room = null;
           toast(r.job.status === 'hold' ? 'บันทึกแล้ว · พบ C → Lot ถูก Hold' : `จบรอบแล้ว · ผ่าน ${num(t - nRej)} คัดออก ${num(nRej)}`, r.job.status === 'hold'); location.hash = '#/fg/sort'; }
         catch (err) { toast(err.message, true); }
       };
@@ -993,7 +1001,7 @@ function printRound(rowId) {
     const bad = JSON.parse(c.fail_points || '[]').includes(no); return `<td class="c">${box(!bad)} ผ่าน ${box(bad)} ไม่ผ่าน</td>`; };
   const body = R.CHECKPOINTS.map((c) => { const mine = codes.filter((x) => (x.point || R.checkpointOf(x.code)) === c.no);
     return `<tr><td class="c">${c.no}</td><td>${esc(crew.points?.[c.no] || '')}</td><td><b>${esc(c.name)}</b></td><td class="small">${esc(c.fail)}</td>
-      <td class="c">${mine.length ? num(mine.reduce((a, x) => a + x.qty, 0)) : ''}</td><td class="small">${esc(mine.map((x) => `${x.code} ${R.DEFECT[x.code]?.name || ''} ×${x.qty}`).join(', '))}</td>${shown.map((s) => cell(s, c.no)).join('')}</tr>`; }).join('');
+      <td class="c">${mine.length ? num(mine.reduce((a, x) => a + x.qty, 0)) : ''}</td><td class="small">${esc(mine.map((x) => `${x.code} ${R.DEFECT[x.code]?.name || ''} ×${x.qty}`).join(', ') || ((crew.nd || []).includes(c.no) ? 'ไม่พบ (ND)' : ''))}</td>${shown.map((s) => cell(s, c.no)).join('')}</tr>`; }).join('');
   const fails = pc.filter((c) => c.result !== 'pass');
   const html = `<table><tr><td class="sec" colspan="${6 + shown.length}">2. เช็กลิสต์จุดคัดคุณภาพ และการสุ่มตรวจของหน้าห้อง QC</td></tr>
     <tr><th>ที่</th><th>พนักงานคัด</th><th>จุดต้องเช็ก</th><th>เกณฑ์ที่ไม่ยอมรับ</th><th>คัดออก (ชิ้น)</th><th>ตำหนิที่คัดออก / จำนวนที่พบ</th>${shown.map((s) => `<th>QC ตั้งที่ ${s}<br><small>สุ่ม 1 ตะกร้า</small></th>`).join('')}</tr>${body}
