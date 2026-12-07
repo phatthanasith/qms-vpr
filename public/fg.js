@@ -166,6 +166,7 @@ function contHeader(cont, users = {}) {
     <div class="muted" style="margin-top:6px">${esc(cont.note || '')} บันทึกโดย ${esc(users[cont.created_by] || '')} ${fmtDT(cont.created_at)}</div></div>`;
 }
 PAGES['#/fg/container'] = async () => {
+  await loadSkus();
   const id = lotIdFromHash();
   CONT = await api(`/fg/containers/${id}`);
   if (ADD.cid !== id) Object.assign(ADD, { cid: id, checks: {}, strict: false, shelfOk: null, open: !CONT.lots.length });
@@ -187,7 +188,9 @@ function addLotForm(cont) {
     <div class="card"><h2>เพิ่มรายการ FG / Lot การผลิต</h2>
       <p class="muted">1 รายการ = 1 สินค้า × 1 Lot การผลิต · สินค้าเดียวกันหลาย Lot ให้เพิ่มทีละ Lot · แต่ละ Lot มีแผนการสุ่ม (ส่วน ข) ผลตัดสิน และการปล่อยของตัวเอง</p>
       <div class="fg-grid">
-      ${fld('product_name', 'รายการสินค้า *', 'required')}${fld('product_code', 'รหัสสินค้า (ตรงกับ SKU ในข้อมูลหลัก)', 'class="mono"')}${fld('lot_no', 'เลข Lot *', 'required class="mono"')}
+      <label class="fg-sugwrap">รายการสินค้า * <small class="muted">พิมพ์ชื่อ หรือรหัส แล้วเลือก</small><input name="product_name" required autocomplete="off" placeholder="เช่น เค้กโรล หรือ 1IUMB06010"></label>
+      <label class="fg-sugwrap">รหัสสินค้า (Item code)<input name="product_code" class="mono" autocomplete="off" placeholder="เติมให้เมื่อเลือกชื่อ"></label>${fld('lot_no', 'เลข Lot *', 'required class="mono"')}
+      <div class="muted" data-skuinfo style="grid-column:1/-1;font-size:13px"></div>${skuLists()}
       ${fld('supplier', 'ผู้ผลิต', `value="${esc(cont.supplier)}"`)}${fld('mfd', 'MFD', 'type="date"')}${fld('bbf', 'BBF', 'type="date"')}
       ${fld('pallet_tags', 'เลขใบควบคุมพาเลท (ตั้งแต่–ถึง)', 'class="mono" placeholder="P001–P040"')}</div>
       <div id="fgshelf"></div></div>
@@ -242,6 +245,7 @@ function renderOutcome(root) {
     : o.strict ? `<div class="alert amber">${esc(o.strictReason)}</div>` : '<div class="alert green">สรุป: ผ่าน สุ่มรายพาเลท (ส่วน ข) ได้เลย</div>';
 }
 PAGES['#/fg/container'].bind = (root) => {
+  const addF = $('#fgadd', root); if (addF) wireSkuPicker(addF);
   $('#fgprta', root).onclick = () => printContainerA(CONT.container, CONT.lots, CONT.users || {});
   const op = $('#fgaddopen', root); if (op) op.onclick = () => { ADD.open = true; route().then(() => $('#fgadd')?.scrollIntoView({ behavior: 'smooth' })); };
   const form = $('#fgadd', root); if (!form) return;
@@ -699,6 +703,40 @@ const jobPill = (s) => `<span class="fg-st fg-st-${s === 'open' ? 'sorting' : s}
 const modeTag = (strict) => (strict ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : '<span class="fg-tag">คัดปกติ</span>');
 const defectSelect = () => `<select id="fgrc">${R.CHECKPOINTS.map((c) => `<optgroup label="${c.no}. ${esc(c.name)}">${R.DEFECTS.filter((d) => R.checkpointOf(d.code) === c.no).map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
 const crewText = (crew) => R.crewNames(crew).join(', ');
+const dmy = (d) => (d ? fmtDate(d) : '-');
+const datesLine = (j) => `MFD ${mono(dmy(j.mfd))} · BBD ${mono(dmy(j.bbd))}`;
+// item master picker: type an item code or part of the Thai name; picking fills code + Thai name (English shown)
+let SKUS = null;
+async function loadSkus() { if (!SKUS) SKUS = await api('/fg/skus').catch(() => []); return SKUS; }
+const skuLists = () => '';
+// search dropdown under an input: matches name / code / English name (works on iOS, unlike datalist)
+function skuSuggest(input, onPick) {
+  const box = document.createElement('div'); box.className = 'fg-sugg'; box.hidden = true;
+  input.insertAdjacentElement('afterend', box);
+  const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
+  const render = () => {
+    const q = norm(input.value);
+    const list = (SKUS || []).filter((s) => !q || norm(s.name).includes(q) || norm(s.code).includes(q) || norm(s.name_en).includes(q)).slice(0, 30);
+    if (!list.length || document.activeElement !== input) { box.hidden = true; return; }
+    box.innerHTML = list.map((s, i) => `<button type="button" data-i="${i}"><b>${esc(s.name)}</b><span class="mono">${esc(s.code)}</span>${s.name_en ? `<small>${esc(s.name_en)}</small>` : ''}</button>`).join('');
+    box.hidden = false;
+    box.querySelectorAll('button').forEach((b) => b.addEventListener('mousedown', (e) => { e.preventDefault(); onPick(list[+b.dataset.i]); box.hidden = true; input.blur(); }));
+  };
+  input.addEventListener('input', render); input.addEventListener('focus', render);
+  input.addEventListener('blur', () => setTimeout(() => (box.hidden = true), 150));
+}
+function wireSkuPicker(root) {
+  const code = $('[name="product_code"]', root), name = $('[name="product_name"]', root), info = $('[data-skuinfo]', root);
+  if (!code || !name || !SKUS) return;
+  const show = () => { const s = SKUS.find((x) => x.code.toUpperCase() === code.value.trim().toUpperCase());
+    if (info) info.innerHTML = s ? `<span class="fg-tag ok">ในทะเบียน</span> ${esc(s.name_en || '')}${s.allergens ? ` · สารก่อภูมิแพ้: ${esc(s.allergens)}` : ''}${s.fda_no ? ` · อย. ${esc(s.fda_no)}` : ''}`
+      : code.value.trim() ? '<span class="fg-tag warn">ไม่อยู่ในทะเบียนสินค้า</span> แจ้ง QA เพิ่มในข้อมูลหลัก' : ''; };
+  const pick = (s) => { code.value = s.code; name.value = s.name; show(); };
+  skuSuggest(name, pick); skuSuggest(code, pick);
+  code.addEventListener('input', () => { const s = SKUS.find((x) => x.code.toUpperCase() === code.value.trim().toUpperCase()); if (s) { code.value = s.code; name.value = s.name; } show(); });
+  name.addEventListener('input', () => { const s = SKUS.find((x) => x.name === name.value.trim()); if (s) code.value = s.code; show(); });
+  show();
+}
 const jobName = (j) => `${esc(j.product_name)}${j.product_code ? ' ' + mono(j.product_code) : ''}`;
 function roomCard(r) {
   const o = r.round; const td = r.today;
@@ -717,18 +755,20 @@ const jobCard = (j, today) => `<a class="fg-lot" href="#/fg/job?id=${j.id}"><div
     ${j.rooms_now ? `<span class="fg-tag ok">ห้อง ${esc(j.rooms_now)}</span>` : j.status === 'open' ? (j.last_sort_date === today ? '<span class="fg-tag ok">คัดวันนี้</span>' : j.sorted_packs ? '<span class="fg-tag warn">ค้างข้ามวัน</span>' : '<span class="fg-tag">รอเริ่มคัด</span>') : ''}</div>
     <span class="muted mono">${j.last_sort_date ? 'คัดล่าสุด ' + fmtDate(j.last_sort_date) : ''}</span></div>
   <div class="t">${jobName(j)}</div>
-  <div class="muted">Lot ${mono(j.lot_no)} · ${j.pallet_count} พาเลท · คัดแล้ว <b class="mono">${num(j.sorted_packs)}</b>${j.packs_expected ? ` / ${num(j.packs_expected)}` : ''} ซอง · ออก ${num(j.reject_packs)}</div>
+  <div class="muted">Lot ${mono(j.lot_no)}${j.mfd ? ' · ' + datesLine(j) : ''} · ${j.pallet_count} พาเลท · คัดแล้ว <b class="mono">${num(j.sorted_packs)}</b>${j.packs_expected ? ` / ${num(j.packs_expected)}` : ''} ซอง · ออก ${num(j.reject_packs)}</div>
   ${j.packs_expected ? pbar(Math.round((j.sorted_packs / j.packs_expected) * 1000) / 10) : ''}</a>`;
 const jobFields = (j = {}) => `<div class="fg-grid">
-    <label>ชื่อสินค้า *<input name="product_name" required value="${esc(j.product_name || '')}"></label>
-    <label>รหัสสินค้า<input name="product_code" class="mono" value="${esc(j.product_code || '')}"></label>
+    <label class="fg-sugwrap">ชื่อสินค้า * <small class="muted">พิมพ์ชื่อ หรือรหัส แล้วเลือก</small><input name="product_name" required autocomplete="off" placeholder="เช่น เค้กโรล หรือ 1IUMB06010" value="${esc(j.product_name || '')}"></label>
+    <label class="fg-sugwrap">รหัสสินค้า (Item code)<input name="product_code" class="mono" autocomplete="off" placeholder="เติมให้เมื่อเลือกชื่อ" value="${esc(j.product_code || '')}"></label>
+    <div class="muted" data-skuinfo style="grid-column:1/-1;font-size:13px"></div>${skuLists()}
     <label>Lot *<input name="lot_no" class="mono" required value="${esc(j.lot_no || '')}"></label>
-    <label>ยอดรับเข้าคัด (ซอง) <small class="muted">ใส่ทีหลังได้ ใช้กระทบยอดตอนปล่อย</small><input name="packs_expected" inputmode="numeric" class="mono"></label></div>
+    <label>ยอดรับเข้าคัด (ซอง) <small class="muted">ใส่ทีหลังได้ ใช้กระทบยอดตอนปล่อย</small><input name="packs_expected" inputmode="numeric" class="mono"></label>
+    ${j.room ? '' : '<label>MFD<input type="date" name="mfd"></label><label>BBD<input type="date" name="bbd"></label>'}</div>
   <label>ตำหนิที่ให้เฝ้าระวัง<input name="focus" placeholder="เช่น M3 ซองยับ, ฉลากเอียง"></label>
   <label class="fg-switch"><input type="checkbox" name="strict_mode"> คัดเข้มงวด (สุ่มหลังคัดทุกตั้ง 1–5 · Mi ≤ 1)</label>`;
 
 PAGES['#/fg/sort'] = async () => {
-  const [rm, open, done] = await Promise.all([api('/fg/rooms'), api('/fg/jobs?filter=open'), api('/fg/jobs?filter=released')]);
+  const [rm, open, done] = await Promise.all([api('/fg/rooms'), api('/fg/jobs?filter=open'), api('/fg/jobs?filter=released'), loadSkus()]);
   ROOMS = rm; const today = rm.today;
   const busy = rm.rooms.filter((r) => r.round).length, actv = rm.rooms.filter((r) => r.active).length;
   const held = open.jobs.filter((j) => j.status === 'hold'), going = open.jobs.filter((j) => j.status === 'open');
@@ -756,6 +796,7 @@ PAGES['#/fg/sort'].bind = (root) => {
   $$('[data-rtog]', root).forEach((b) => (b.onclick = () => act(() => api(`/fg/rooms/${b.dataset.rtog}`, { method: 'PATCH', body: { active: b.dataset.on === '1' } }), 'บันทึกแล้ว')));
   const f = $('#fgradd', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/fg/rooms', { body: formData(f) }), 'เพิ่มห้องคัดแล้ว'); };
   const jf = $('#fgjform', root);
+  if (jf) wireSkuPicker(jf);
   if (jf) jf.onsubmit = async (e) => { e.preventDefault();
     try { const r = await api('/fg/jobs', { body: { ...formData(jf), strict_mode: jf.elements.strict_mode.checked } }); toast('สร้างงานคัดแล้ว'); location.hash = `#/fg/job?id=${r.job.id}`; }
     catch (err) { toast(err.message, true); } };
@@ -772,7 +813,7 @@ PAGES['#/fg/room'] = async () => {
   const o = room.round;
   if (!o) {
     if (!isWorker()) return `<div class="fgx">${back}<h1>ห้อง ${esc(room.code)} ว่าง</h1></div>`;
-    const jobs = (await api('/fg/jobs?filter=open')).jobs.filter((j) => j.status === 'open');
+    const jobs = (await api('/fg/jobs?filter=open')).jobs.filter((j) => j.status === 'open'); await loadSkus();
     if (RM.room !== id) Object.assign(RM, { room: id, job: room.last && jobs.some((j) => j.id === room.last.job_id) ? room.last.job_id : null, codes: {} });
     if (RM.job !== 'new' && RM.job && !jobs.some((j) => j.id === RM.job)) RM.job = null;
     if (!jobs.length) RM.job = 'new';
@@ -782,10 +823,13 @@ PAGES['#/fg/room'] = async () => {
     return `<div class="fgx">${back}<h1>▶ เริ่มรอบ ห้อง ${esc(room.code)}</h1>
       <form id="fgrs" class="fg-form">
       <div class="card"><h2 style="margin-top:0">1. สินค้า / Lot ที่จะคัด</h2><div class="fg-pick">${jobs.map((j) => `<button type="button" data-rjob="${j.id}" class="${RM.job === j.id ? 'on' : ''}">
-          <b>${esc(j.product_name)}</b><span>Lot ${mono(j.lot_no)}${j.product_code ? ' · ' + mono(j.product_code) : ''}</span><span>${j.strict_mode ? 'คัดเข้มงวด' : 'คัดปกติ'} · คัดแล้ว ${num(j.sorted_packs)} ซอง · ${j.pallet_count} พาเลท</span></button>`).join('')}
+          <b>${esc(j.product_name)}</b><span>Lot ${mono(j.lot_no)}${j.product_code ? ' · ' + mono(j.product_code) : ''}</span>${j.mfd ? `<span>${datesLine(j)}</span>` : ''}<span>${j.strict_mode ? 'คัดเข้มงวด' : 'คัดปกติ'} · คัดแล้ว ${num(j.sorted_packs)} ซอง · ${j.pallet_count} พาเลท</span></button>`).join('')}
           <button type="button" data-rjob="new" class="${RM.job === 'new' ? 'on' : ''}"><b>+ สินค้า / Lot ใหม่</b><span>พิมพ์ชื่อสินค้าและ Lot เอง</span></button></div>
-        ${RM.job === 'new' ? `<div style="margin-top:10px">${jobFields()}</div>` : ''}</div>
+        ${RM.job === 'new' ? `<div style="margin-top:10px">${jobFields({ room: true })}</div>` : ''}</div>
       ${RM.job ? `<div class="card"><h2 style="margin-top:0">2. พาเลทที่ดึงเข้าห้อง</h2>
+        <div class="fg-grid"><label>MFD (วันผลิต) *<input type="date" name="mfd" required value="${esc(sel?.mfd || '')}" ${sel?.mfd ? 'readonly' : ''}></label>
+          <label>BBD (ควรบริโภคก่อน) *<input type="date" name="bbd" required value="${esc(sel?.bbd || '')}" ${sel?.bbd ? 'readonly' : ''}></label></div>
+        ${sel?.mfd && sel?.bbd ? '<p class="muted" style="font-size:12px">MFD / BBD ของงานคัดนี้บันทึกไว้แล้ว ตรวจกับป้ายพาเลท/ลังให้ตรงก่อนเริ่ม · ถ้าไม่ตรง ให้เปิดงานคัดใหม่ (สินค้า / Lot ใหม่)</p>' : ''}
         <label>เลขใบควบคุมพาเลท / ป้ายพาเลท *<input name="pallet_tag" class="mono" required maxlength="30" placeholder="เช่น P01 หรือเลขป้ายพาเลท" autocomplete="off"></label>
         <p class="muted" style="font-size:12px">ใช้เลขเดิมเมื่อดึงพาเลทที่คัดค้างไว้กลับมาคัดต่อ ระบบรวมยอดของพาเลทเดียวกันให้${inUse.length ? ` · กำลังคัดอยู่: ${inUse.join(', ')}` : ''}</p></div>` : ''}
       ${change || (RM.job === 'new' && room.last) ? `<div class="card"><h2 style="margin-top:0">3. เคลียร์ห้องก่อนเปลี่ยนสินค้า (Line clearance)</h2>
@@ -802,7 +846,7 @@ PAGES['#/fg/room'] = async () => {
   const crew = room.crew || {};
   return `<div class="fgx">${back}<h1>■ จบรอบ ห้อง ${esc(room.code)}</h1>
     <div class="card fg-roomhead"><div class="t">${jobName(o)}</div>
-      <div>Lot ${mono(o.lot_no)} · <b>พาเลท ${esc(o.pallet_tag)}</b> ${o.strict_mode ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : ''}</div>
+      <div>Lot ${mono(o.lot_no)} · ${datesLine(o)} · <b>พาเลท ${esc(o.pallet_tag)}</b> ${o.strict_mode ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : ''}</div>
       <div class="muted">เริ่ม ${bkkTime(o.started_at)} โดย ${esc(o.started_name || '')}${pp ? ` · พาเลทนี้คัดไปแล้ว ${num(pp.packs_in)} ซอง (${pp.rounds} รอบก่อนหน้า)` : ''}</div>
       <a href="#/fg/job?id=${o.job_id}">ดูหน้างานคัดนี้ →</a></div>
     ${held ? `<div class="alert red">${chip('H')} Lot ถูก Hold: ${esc(jv.job.hold_reason || '')} → หยุดคัด แยกพาเลท ติดป้าย Hold แล้วปิดรอบนี้</div>` : isWorker() ? `<form class="card" id="fgrf"><h2 style="margin-top:0">บันทึกรอบนี้ (FO-VPR-WH-02 ข้อ 2.1)</h2>
@@ -811,8 +855,8 @@ PAGES['#/fg/room'] = async () => {
       ${R.CHECKPOINTS.map((c) => `<div class="fg-cp" data-cp="${c.no}"><div class="fg-cphead"><b>${c.no}. ${esc(c.name)}</b><small class="muted">ไม่ยอมรับ: ${esc(c.fail)}</small><span class="fg-cpsum mono" data-cpsum="${c.no}"></span></div>
         <label>พนักงานคัด<input name="cp${c.no}" list="fgcrewnames" maxlength="40" value="${esc(crew.points?.[c.no] || '')}" placeholder="ชื่อพนักงาน"></label>
         <div data-cplist="${c.no}"></div>
-        <div class="row"><select data-cpsel="${c.no}">${(c.codes.length ? c.codes.map((x) => R.DEFECT[x]) : R.DEFECTS).map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
-          <button type="button" class="fg-btn sm" data-cpadd="${c.no}">+ ตำหนิที่พบ</button></div></div>`).join('')}
+        <div class="row"><select data-cpsel="${c.no}"><option value="ND">ไม่พบ (Not Detect)</option>${(c.codes.length ? c.codes.map((x) => R.DEFECT[x]) : R.DEFECTS).map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
+          <button type="button" class="fg-btn sm" data-cpadd="${c.no}">+ บันทึก</button></div></div>`).join('')}
       <div class="fg-grid" style="margin-top:10px"><label>ผู้เรียงลงตะกร้า<input name="stacker" list="fgcrewnames" maxlength="40" value="${esc(crew.stacker || '')}"></label>
         <label>จำนวนชิ้น / ตะกร้า<input name="basket_pcs" inputmode="numeric" class="mono" value="${esc(crew.basket_pcs ?? '')}"></label></div>
       <div class="fg-sec"><h3>จำนวนซองทั้งหมดที่คัดในรอบนี้</h3>${stepper('packs_total', 0, 0)}
@@ -828,9 +872,10 @@ PAGES['#/fg/room'].bind = (root) => {
   const id = lotIdFromHash();
   $$('[data-rjob]', root).forEach((b) => (b.onclick = () => { RM.job = b.dataset.rjob === 'new' ? 'new' : Number(b.dataset.rjob); route(); }));
   const sf = $('#fgrs', root);
+  if (sf) wireSkuPicker(sf);
   if (sf) sf.onsubmit = async (e) => {
     e.preventDefault(); const fd = formData(sf);
-    const body = { pallet_tag: fd.pallet_tag, cleared: !!sf.elements.cleared?.checked };
+    const body = { pallet_tag: fd.pallet_tag, cleared: !!sf.elements.cleared?.checked, mfd: fd.mfd, bbd: fd.bbd };
     if (RM.job === 'new') Object.assign(body, { product_name: fd.product_name, product_code: fd.product_code, lot_no: fd.lot_no, packs_expected: fd.packs_expected, focus: fd.focus, strict_mode: !!sf.elements.strict_mode?.checked });
     else body.job_id = RM.job;
     try { await api(`/fg/rooms/${id}/start`, { body }); toast('เริ่มรอบคัดแล้ว'); RM.room = null; location.hash = '#/fg/sort'; }
@@ -844,16 +889,24 @@ PAGES['#/fg/room'].bind = (root) => {
     const sums = () => { const rej = entries().reduce((a, x) => a + x.qty, 0); const t = total();
       for (const c of R.CHECKPOINTS) { const n = entries().filter((x) => x.point === c.no).reduce((a, x) => a + x.qty, 0); $(`[data-cpsum="${c.no}"]`, ff).textContent = n ? `คัดออก ${num(n)} ชิ้น` : ''; }
       $('#fgrsum', ff).innerHTML = `<div><small>ทั้งหมด</small><b>${num(t)}</b></div><div>−</div><div><small>คัดออก</small><b>${num(rej)}</b></div><div>=</div><div class="${t >= rej ? 'ok' : 'bad'}"><small>ผ่าน</small><b>${num(t - rej)}</b></div>`; };
-    const draw = (no) => { $(`[data-cplist="${no}"]`, ff).innerHTML = Object.entries(RM.codes).filter(([k]) => k.startsWith(no + ':')).map(([k, qty]) => { const code = k.split(':')[1];
+    RM.nd ||= {};
+    const draw = (no) => { $(`[data-cplist="${no}"]`, ff).innerHTML = (RM.nd[no] ? `<div class="row" style="justify-content:space-between;margin:4px 0"><span class="fg-ck ok">✓ ไม่พบ (Not Detect)</span><button type="button" class="fg-btn sm" data-ndx="${no}">ลบ</button></div>` : '') + Object.entries(RM.codes).filter(([k, q]) => k.startsWith(no + ':') && (q > 0 || !RM.nd[no])).map(([k, qty]) => { const code = k.split(':')[1];
       return `<div class="fg-frow"><span class="fg-code ${sevCls(code)}">${code}</span><span>${esc(R.DEFECT[code].name)}</span>${stepper('rc:' + k, qty, 0)}</div>`; }).join(''); sums(); };
     R.CHECKPOINTS.forEach((c) => draw(c.no));
-    $$('[data-cpadd]', ff).forEach((b) => (b.onclick = () => { const no = b.dataset.cpadd; const k = `${no}:${$(`[data-cpsel="${no}"]`, ff).value}`; RM.codes[k] = (RM.codes[k] || 0) + 1; draw(no); }));
+    $$('[data-cpadd]', ff).forEach((b) => (b.onclick = () => { const no = b.dataset.cpadd; const v = $(`[data-cpsel="${no}"]`, ff).value;
+      if (v === 'ND') { RM.nd[no] = true; for (const k of Object.keys(RM.codes)) if (k.startsWith(no + ':')) RM.codes[k] = 0; }
+      else { RM.nd[no] = false; const k = `${no}:${v}`; RM.codes[k] = (RM.codes[k] || 0) + 1; }
+      draw(no); }));
+    ff.addEventListener('click', (e) => { const x = e.target.closest('[data-ndx]'); if (x) { RM.nd[x.dataset.ndx] = false; draw(x.dataset.ndx); } });
     wireSteppers(ff, (key, v, src) => { if (key.startsWith('rc:')) { const k = key.slice(3); RM.codes[k] = v; if (v <= 0 && src === 'click') delete RM.codes[k]; if (src === 'click') draw(k.split(':')[0]); else sums(); } else sums(); });
     ff.addEventListener('input', (e) => { if (e.target.matches('[data-num="packs_total"]')) sums(); });
     ff.onsubmit = (e) => {
       e.preventDefault(); const fd = formData(ff);
-      const crew = { points: Object.fromEntries(R.CHECKPOINTS.map((c) => [c.no, (fd['cp' + c.no] || '').trim()])), stacker: (fd.stacker || '').trim(), basket_pcs: fd.basket_pcs || null };
-      const rej = entries(); const nRej = rej.reduce((a, x) => a + x.qty, 0); const t = total();
+      const rej = entries();
+      const crew = { points: Object.fromEntries(R.CHECKPOINTS.map((c) => [c.no, (fd['cp' + c.no] || '').trim()])), stacker: (fd.stacker || '').trim(), basket_pcs: fd.basket_pcs || null,
+        nd: R.CHECKPOINTS.filter((c) => RM.nd[c.no] && !rej.some((x) => x.point === c.no)).map((c) => c.no) };
+      const open = R.CHECKPOINTS.filter((c) => crew.points[c.no] && !crew.nd.includes(c.no) && !rej.some((x) => x.point === c.no)).map((c) => c.no);
+      if (open.length) return toast(`จุด ${open.join(', ')} มีชื่อพนักงานแต่ยังไม่ได้บันทึกผล → เลือก "ไม่พบ (Not Detect)" หรือตำหนิที่พบ`, true); const nRej = rej.reduce((a, x) => a + x.qty, 0); const t = total();
       if (!R.crewNames(crew).length) return toast('กรอกชื่อพนักงานอย่างน้อย 1 จุดตรวจ', true);
       if (t < 1) return toast('กรอกจำนวนซองทั้งหมดที่คัดในรอบนี้', true);
       if (t < nRej) return toast(`จำนวนซองทั้งหมด (${t}) น้อยกว่ายอดคัดออก (${nRej})`, true);
@@ -863,7 +916,7 @@ PAGES['#/fg/room'].bind = (root) => {
         <div>${jobName(o)} · Lot ${mono(o.lot_no)} · พาเลท <b class="mono">${esc(o.pallet_tag)}</b> · ${esc(fd.started || '')}–${esc(fd.finished || '')}</div>
         <div class="tbl"><table><thead><tr><th>จุดตรวจ</th><th>พนักงาน</th><th>ตำหนิที่พบ</th><th>คัดออก</th></tr></thead><tbody>
         ${R.CHECKPOINTS.map((c) => { const m = rej.filter((x) => x.point === c.no); return `<tr><td>${c.no}. ${esc(c.name)}</td><td>${esc(crew.points[c.no] || '-')}</td>
-          <td>${m.map((x) => `${x.code} ${esc(R.DEFECT[x.code].name)} ×${x.qty}`).join('<br>') || '-'}</td><td class="mono">${m.length ? num(m.reduce((a, x) => a + x.qty, 0)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
+          <td>${m.map((x) => `${x.code} ${esc(R.DEFECT[x.code].name)} ×${x.qty}`).join('<br>') || (crew.nd.includes(c.no) ? 'ไม่พบ (ND)' : '-')}</td><td class="mono">${m.length ? num(m.reduce((a, x) => a + x.qty, 0)) : ''}</td></tr>`; }).join('')}</tbody></table></div>
         <div>ผู้เรียงลงตะกร้า: <b>${esc(crew.stacker || '-')}</b> · ${crew.basket_pcs ? num(crew.basket_pcs) + ' ชิ้น/ตะกร้า' : ''} · พนักงาน ${R.crewNames(crew).length} คน</div>
         <div class="fg-recon" style="margin:8px 0"><div><small>ทั้งหมด</small><b>${num(t)}</b></div><div>−</div><div><small>คัดออก</small><b>${num(nRej)}</b></div><div>=</div><div class="ok"><small>ผ่าน</small><b>${num(t - nRej)}</b></div></div>
         ${crit.length ? `<div class="alert red">พบ ${crit.map((x) => x.code).join(', ')} (Critical) → บันทึกแล้วระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>` : ''}
@@ -871,7 +924,7 @@ PAGES['#/fg/room'].bind = (root) => {
       $('#fgrback', box).onclick = closeModal;
       $('#fgrok', box).onclick = async () => {
         const body = { packs_total: t, started: fd.started, finished: fd.finished, note: fd.note, crew, reject_codes: rej };
-        try { const r = await api(`/fg/rooms/${id}/finish`, { body }); closeModal(); RM.codes = {}; RM.room = null;
+        try { const r = await api(`/fg/rooms/${id}/finish`, { body }); closeModal(); RM.codes = {}; RM.nd = {}; RM.room = null;
           toast(r.job.status === 'hold' ? 'บันทึกแล้ว · พบ C → Lot ถูก Hold' : `จบรอบแล้ว · ผ่าน ${num(t - nRej)} คัดออก ${num(nRej)}`, r.job.status === 'hold'); location.hash = '#/fg/sort'; }
         catch (err) { toast(err.message, true); }
       };
@@ -892,7 +945,7 @@ PAGES['#/fg/job'] = async () => {
   const head = `<a href="#/fg/sort" class="muted">← คัด 100%</a>
     <div class="card"><div class="row space"><div class="row">${jobPill(job.status)} ${modeTag(job.strict_mode)}${job.hold_decision === 'PC' ? ' <span class="fg-tag">Head of Technical ตัดสิน PC</span>' : ''}</div>
       <button type="button" class="fg-btn sm" id="fgjprint">🖨 พิมพ์ FO-VPR-WH-02</button></div>
-      <h1 style="margin:6px 0 2px">${jobName(job)}</h1><div>Lot ${mono(job.lot_no)} · สร้างโดย ${jUser(job.created_by)} ${fmtDT(job.created_at)}</div>
+      <h1 style="margin:6px 0 2px">${jobName(job)}</h1>${job.name_en ? `<div class="muted">${esc(job.name_en)}</div>` : job.product_code && !job.in_master ? '<div><span class="fg-tag warn">รหัสนี้ไม่อยู่ในทะเบียนสินค้า</span></div>' : ''}<div>Lot ${mono(job.lot_no)} · ${datesLine(job)} · สร้างโดย ${jUser(job.created_by)} ${fmtDT(job.created_at)}</div>
       ${job.focus ? `<div class="muted">ตำหนิที่เฝ้าระวัง: ${esc(job.focus)}</div>` : ''}
       ${openRounds.length ? `<div style="margin-top:4px">${openRounds.map((o) => `<span class="fg-tag warn">ห้อง ${esc(o.room_code)} · พาเลท ${esc(o.pallet_tag)}</span>`).join(' ')}</div>` : ''}</div>`;
   const hold = job.status === 'hold' ? `<div class="card"><div class="alert red">${chip('H', true)} <b>Hold ทั้ง Lot</b> · ${esc(job.hold_reason || '')}</div>
@@ -938,7 +991,8 @@ PAGES['#/fg/job'] = async () => {
       <div><small>คัดออก</small><b class="mono">${num(recon.reject)}</b></div><div>) =</div>
       <div class="${recon.diff === 0 ? 'ok' : 'bad'}"><small>ผลต่าง</small><b class="mono">${recon.diff == null ? '-' : num(recon.diff)}</b></div></div>
     ${isWorker() && !['released', 'rejected'].includes(job.status) ? `<form id="fgjexp" class="fg-grid" style="margin-top:8px"><label>ยอดรับเข้าคัด (ซอง)<input name="packs_expected" inputmode="numeric" class="mono" value="${esc(job.packs_expected ?? '')}"></label>
-      <label>ตำหนิที่เฝ้าระวัง<input name="focus" value="${esc(job.focus || '')}"></label><div><button class="fg-btn">บันทึกยอด / ตำหนิ</button></div></form>
+      <label>ตำหนิที่เฝ้าระวัง<input name="focus" value="${esc(job.focus || '')}"></label>
+      <label>MFD<input type="date" name="mfd" value="${esc(job.mfd || '')}"></label><label>BBD<input type="date" name="bbd" value="${esc(job.bbd || '')}"></label><div><button class="fg-btn">บันทึก</button></div></form>
       ${!job.strict_mode ? '<button type="button" class="fg-btn sm" id="fgjstrict" style="margin-top:6px">เปลี่ยนเป็นคัดเข้มงวด</button>' : ''}` : ''}</div>`;
   const b = JOB.releaseBlockers;
   const rel = `<div class="card"><h2 style="margin-top:0">หัวหน้า QC ลงนามปล่อยเข้า Q20</h2>
@@ -949,7 +1003,13 @@ PAGES['#/fg/job'] = async () => {
         <p class="muted" style="font-size:12px">งานคัดยังไม่เชื่อมกับคลัง (WMS) แจ้งคลังรับเข้า Q20 ตามใบ FO-VPR-WH-02</p>`}</div>`;
   const hist = `<details class="card"><summary><b>ประวัติ</b> (audit log — แก้ไขหรือลบไม่ได้)</summary>${tbl([['เวลา', (r) => mono(fmtDT(r.ts))], ['ผู้ทำ', (r) => esc(r.user_name)], ['การกระทำ', (r) => `<b>${esc(r.action)}</b>`],
     ['รายละเอียด', (r) => `<code class="fg-json">${esc(r.new_json || '')}</code>${r.reason ? `<div>${esc(r.reason)}</div>` : ''}`]], JOB.history)}</details>`;
-  return `<div class="fgx">${head}${hold}${prog}${rowsCard}${checkForm}${stacks}${dispo}${reconCard}${rel}${hist}</div>`;
+  const dayCard = daily.length ? `<div class="card"><h2 style="margin-top:0">สรุปประจำวัน + รูปตำหนิที่พบ</h2>
+    <p class="muted" style="font-size:13px">จบวันของแต่ละสินค้า: ถ่ายรูปตำหนิที่ตรวจเจออย่างน้อย ${2} ภาพต่อวันที่มีของคัดออก แล้วพิมพ์รายงานสรุปประจำวัน (รูปอยู่ในรายงาน)</p>
+    ${[...daily].reverse().map((x) => { const need = x.reject > 0 && x.photos < 2;
+      return `<div class="fg-dayrow"><div><b class="mono">${fmtDate(x.date)}</b>${x.date === today ? ' <span class="fg-tag ok">วันนี้</span>' : ''}<br><small class="muted">คัด ${num(x.packs_in)} · ผ่าน ${num(x.pass)} · ออก ${num(x.reject)} · ${x.pallets} พาเลท</small></div>
+        <span class="fg-ck ${need ? 'bad' : x.photos ? 'ok' : ''}">รูป ${x.photos}${x.reject ? ' / ต้อง ≥ 2' : ''}</span>
+        <div class="row"><button type="button" class="fg-btn sm ${need ? 'primary' : ''}" data-dphoto="${x.date}">📷 รูปตำหนิ</button><button type="button" class="fg-btn sm" data-dprint="${x.date}">🖨 รายงานวันนี้</button></div></div>`; }).join('')}</div>` : '';
+  return `<div class="fgx">${head}${hold}${prog}${dayCard}${rowsCard}${checkForm}${stacks}${dispo}${reconCard}${rel}${hist}</div>`;
 };
 PAGES['#/fg/job'].bind = (root) => {
   const id = JOB.job.id; const name = `${JOB.job.product_name} Lot ${JOB.job.lot_no}`;
@@ -968,6 +1028,13 @@ PAGES['#/fg/job'].bind = (root) => {
       const fail_points = $$('input[name="fp"]:checked', cf).map((x) => Number(x.value));
       act(() => api(`/fg/jobs/${id}/checks`, { body: { pallet_tag: formData(cf).pallet_tag, stack_no: g('stack_no'), critical: g('critical'), major: g('major'), minor: g('minor'), fail_points } }), 'บันทึกผลสุ่มหลังคัดแล้ว'); }; }
   $$('[data-prow]', root).forEach((b) => (b.onclick = () => printRound(Number(b.dataset.prow))));
+  $$('[data-dprint]', root).forEach((b) => (b.onclick = () => printDay(b.dataset.dprint).catch((e) => toast(e.message, true))));
+  $$('[data-dphoto]', root).forEach((b) => (b.onclick = async () => {
+    await photoModal('sort_day', `${id}_${b.dataset.dphoto}`).catch((e) => toast(e.message, true));
+    // reload the job page once the photo window closes, so the counts and release blockers update
+    const m = $('#modal'); const ob = new MutationObserver(() => { if (m.classList.contains('hidden')) { ob.disconnect(); route(); } });
+    ob.observe(m, { attributes: true, attributeFilter: ['class'] });
+  }));
   const dp = $('#fgjdispo', root);
   if (dp) dp.onsubmit = (e) => { e.preventDefault(); act(() => api(`/fg/jobs/${id}/disposition`, { body: formData(dp) }), 'บันทึกปลายทางสินค้าคัดออกแล้ว'); };
   const dpa = $('#fgjdispoap', root);
@@ -993,7 +1060,7 @@ function printRound(rowId) {
     const bad = JSON.parse(c.fail_points || '[]').includes(no); return `<td class="c">${box(!bad)} ผ่าน ${box(bad)} ไม่ผ่าน</td>`; };
   const body = R.CHECKPOINTS.map((c) => { const mine = codes.filter((x) => (x.point || R.checkpointOf(x.code)) === c.no);
     return `<tr><td class="c">${c.no}</td><td>${esc(crew.points?.[c.no] || '')}</td><td><b>${esc(c.name)}</b></td><td class="small">${esc(c.fail)}</td>
-      <td class="c">${mine.length ? num(mine.reduce((a, x) => a + x.qty, 0)) : ''}</td><td class="small">${esc(mine.map((x) => `${x.code} ${R.DEFECT[x.code]?.name || ''} ×${x.qty}`).join(', '))}</td>${shown.map((s) => cell(s, c.no)).join('')}</tr>`; }).join('');
+      <td class="c">${mine.length ? num(mine.reduce((a, x) => a + x.qty, 0)) : ''}</td><td class="small">${esc(mine.map((x) => `${x.code} ${R.DEFECT[x.code]?.name || ''} ×${x.qty}`).join(', ') || ((crew.nd || []).includes(c.no) ? 'ไม่พบ (ND)' : ''))}</td>${shown.map((s) => cell(s, c.no)).join('')}</tr>`; }).join('');
   const fails = pc.filter((c) => c.result !== 'pass');
   const html = `<table><tr><td class="sec" colspan="${6 + shown.length}">2. เช็กลิสต์จุดคัดคุณภาพ และการสุ่มตรวจของหน้าห้อง QC</td></tr>
     <tr><th>ที่</th><th>พนักงานคัด</th><th>จุดต้องเช็ก</th><th>เกณฑ์ที่ไม่ยอมรับ</th><th>คัดออก (ชิ้น)</th><th>ตำหนิที่คัดออก / จำนวนที่พบ</th>${shown.map((s) => `<th>QC ตั้งที่ ${s}<br><small>สุ่ม 1 ตะกร้า</small></th>`).join('')}</tr>${body}
@@ -1004,10 +1071,35 @@ function printRound(rowId) {
       <td class="small">${c ? esc(ps?.stacks.find((k) => k.stack === c.stack_no)?.todo || 'แก้ไขแล้ว') : ''}</td><td class="small">${c ? esc(nmj(c.checked_by)) : ''}</td></tr>`).join('')}</table>`;
   printDoc({ landscape: true, formCode: 'FO-VPR-WH-02', formName: WH02, subtitle: 'คัดสินค้า 100% ที่ห้อง Q20/1 (1 แผ่น / 1 พาเลท)', ref: 'WI-VPR-WH-01',
     header: { 'วันที่': fmtDate(r.work_date), 'เวลา': [r.started, r.finished].filter(Boolean).join(' – '), 'ห้องคัด': r.room_code || '', 'จำนวนพนักงานคัด (คน)': r.staff_count || '',
-      'ชื่อสินค้า': `${job.product_name}${job.product_code ? ' (' + job.product_code + ')' : ''}`, 'เลข LOT': job.lot_no, 'เลขที่ใบควบคุมพาเลท': r.pallet_tag,
+      'ชื่อสินค้า': `${job.product_name}${job.name_en ? ' / ' + job.name_en : ''}`, 'Item code': job.product_code || '-', 'เลข LOT': job.lot_no, 'MFD / BBD': `${dmy(job.mfd)} / ${dmy(job.bbd)}`, 'เลขที่ใบควบคุมพาเลท': r.pallet_tag,
       'ประเภทงานคัด': job.strict_mode ? '☐ ปกติ  ☑ เข้มงวด' : '☑ ปกติ  ☐ เข้มงวด', 'ตำหนิที่เน้น': job.focus || '-' },
     html, signers: [{ role: 'ผู้คัดแยก / ผู้บันทึก', name: nmj(r.sorted_by), at: r.created_at },
       { role: 'พนักงาน QC (ผู้สุ่มตรวจ)', name: [...new Set(pc.map((c) => nmj(c.checked_by)))].join(', '), at: pc.at(-1)?.created_at }] });
+}
+// daily summary of one product/Lot: rounds of that day, defects by checkpoint and code, defect photos (≥ 2 when anything was rejected)
+async function printDay(date) {
+  const { job } = JOB;
+  const nmj = (id) => (id ? JOB.users?.[id] || `#${id}` : '');
+  const rows = JOB.rows.filter((r) => r.work_date === date);
+  const photos = await api(`/attachments?entity=sort_day&entity_id=${job.id}_${date}`);
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  const byKey = {}; for (const r of rows) for (const x of JSON.parse(r.reject_codes || '[]')) { const k = `${x.point || R.checkpointOf(x.code)}|${x.code}`; byKey[k] = (byKey[k] || 0) + x.qty; }
+  const defects = Object.entries(byKey).map(([k, n]) => { const [p, code] = k.split('|'); return { p: Number(p), code, n }; }).sort((a, b) => a.p - b.p || b.n - a.n);
+  const tot = sum('packs_in'), rej = sum('packs_reject');
+  const html = `<h3>รอบคัดของวัน</h3><table><tr><th>ห้อง</th><th>พาเลท</th><th>เวลา</th><th>พนักงาน</th><th>คัด (ซอง)</th><th>ผ่าน</th><th>คัดออก</th><th>ผู้บันทึก</th></tr>
+    ${rows.map((r) => `<tr><td class="c">${esc(r.room_code || '')}</td><td class="c">${esc(r.pallet_tag)}</td><td class="c">${esc([r.started, r.finished].filter(Boolean).join('–'))}</td>
+      <td class="small">${r.staff_count || ''} คน · ${esc(R.crewNames(JSON.parse(r.crew || 'null')).join(', '))}</td><td class="r">${num(r.packs_in)}</td><td class="r">${num(r.packs_pass)}</td><td class="r">${num(r.packs_reject)}</td><td class="small">${esc(nmj(r.sorted_by))}</td></tr>`).join('')}
+    <tr><th colspan="4">รวมทั้งวัน</th><th class="r">${num(tot)}</th><th class="r">${num(sum('packs_pass'))}</th><th class="r">${num(rej)}</th><th class="c">${tot ? Math.round((rej / tot) * 1000) / 10 : 0}%</th></tr></table>
+    <h3>ตำหนิที่พบ (ตามจุดตรวจ)</h3><table><tr><th>จุดตรวจ</th><th>รหัส</th><th>ตำหนิ</th><th>ระดับ</th><th>จำนวน (ชิ้น)</th><th>% ของที่คัด</th></tr>
+    ${defects.map((d) => `<tr><td>${d.p}. ${esc(R.CHECKPOINTS.find((c) => c.no === d.p)?.name || '')}</td><td class="c">${d.code}</td><td>${esc(R.DEFECT[d.code]?.name || '')}</td><td class="c">${esc(R.DEFECT[d.code]?.sev || '')}</td>
+      <td class="r">${num(d.n)}</td><td class="c">${tot ? Math.round((d.n / tot) * 10000) / 100 : 0}%</td></tr>`).join('') || '<tr><td colspan="6" class="c">ไม่พบตำหนิ (Not Detect)</td></tr>'}</table>
+    <h3>รูปตำหนิที่พบ (${photos.length} ภาพ${rej && photos.length < 2 ? ' · ยังไม่ครบ 2 ภาพ' : ''})</h3>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${photos.map((a) => `<figure style="margin:0;border:1px solid #999;padding:3px;break-inside:avoid">${a.mime.startsWith('image/') ? `<img src="/api/attachments/${a.id}/raw" style="width:100%;height:170px;object-fit:contain">` : `📄 ${esc(a.name)}`}
+      <figcaption class="small">${esc(a.caption || '')} · ${esc(a.created_by_name || '')} ${fmtDT(a.created_at)}</figcaption></figure>`).join('') || '<div class="small">ยังไม่มีรูป</div>'}</div>`;
+  printDoc({ formCode: 'FO-VPR-WH-02', formName: WH02, subtitle: 'รายงานสรุปการคัดประจำวัน (1 แผ่น / 1 สินค้า / 1 วัน)', ref: 'WI-VPR-WH-01',
+    header: { 'วันที่คัด': fmtDate(date), 'ชื่อสินค้า': `${job.product_name}${job.name_en ? ' / ' + job.name_en : ''}`, 'Item code': job.product_code || '-', 'Lot': job.lot_no, 'MFD': dmy(job.mfd), 'BBD': dmy(job.bbd),
+      'ประเภทงานคัด': job.strict_mode ? 'เข้มงวด' : 'ปกติ', 'ห้องคัด': [...new Set(rows.map((r) => r.room_code).filter(Boolean))].join(', '), 'พาเลท': new Set(rows.map((r) => r.pallet_tag)).size },
+    html, signers: [{ role: 'ผู้จัดทำรายงาน', name: ME.name }, { role: 'หัวหน้า QC (ทบทวน)' }] });
 }
 function printJob() {
   const { job, rows, checks, postSort, daily, recon } = JOB;
@@ -1035,7 +1127,7 @@ function printJob() {
     <table style="margin-top:8px"><tr><td class="sec">ปล่อยสินค้า</td></tr>
     <tr><td>${box(job.status === 'released')} ปล่อยเข้าคลัง Q20 จำนวน <b>${job.status === 'released' ? num(recon.pass) : '..................'}</b> ซอง (= รวมผ่าน) &nbsp;&nbsp; ${box(job.status === 'hold' || !!job.hold_decision)} Hold (เหตุผล) ${esc(job.hold_reason || '')}${job.hold_decision ? ` → ${job.hold_decision} ${esc(job.hold_decision_note || '')}` : ''}</td></tr></table>`;
   printDoc({ landscape: true, formCode: 'FO-VPR-WH-02', formName: WH02, subtitle: 'ใบคัดและปล่อยสินค้า (1 แผ่น / 1 Lot · 1 บรรทัด / 1 พาเลท)', ref: 'WI-VPR-WH-02',
-    header: { 'วันที่คัด': daily.length ? [...new Set([daily[0].date, daily.at(-1).date])].map(fmtDate).join(' – ') : '', 'ชื่อสินค้า': `${job.product_name}${job.product_code ? ' (' + job.product_code + ')' : ''}`, 'Lot': job.lot_no,
+    header: { 'วันที่คัด': daily.length ? [...new Set([daily[0].date, daily.at(-1).date])].map(fmtDate).join(' – ') : '', 'ชื่อสินค้า': `${job.product_name}${job.name_en ? ' / ' + job.name_en : ''}`, 'Item code': job.product_code || '-', 'Lot': job.lot_no, 'MFD / BBD': `${dmy(job.mfd)} / ${dmy(job.bbd)}`,
       'ประเภทงานคัด': job.strict_mode ? '☐ ปกติ  ☑ เข้มงวด' : '☑ ปกติ  ☐ เข้มงวด', 'ตำหนิที่เน้น': job.focus || '-' },
     html, signers: [{ role: 'หัวหน้า QC (ลงนามปล่อย)', name: nmj(job.released_by), at: job.released_at }, { role: 'คลัง (รับเข้า Q20 / WMS)' },
       { role: 'Head of Technical (อนุมัติปลายทาง)', name: nmj(job.dispo_approved_by), at: job.dispo_approved_at }] });

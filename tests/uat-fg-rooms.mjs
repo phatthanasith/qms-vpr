@@ -8,6 +8,8 @@ async function call(who, path, body, method) {
   if (body && /\/finish$/.test(path) && !('crew' in body)) body = { ...body, crew: CREW };
   if (body && /\/checks$/.test(path) && !('fail_points' in body) && (body.critical || body.major || body.minor)) body = { ...body, fail_points: [6] };
   if (body && body.crew === null) { body = { ...body }; delete body.crew; }
+  if (body && /\/start$/.test(path) && !('mfd' in body)) body = { ...body, mfd: '2026-11-15', bbd: '2027-03-14' };
+  if (body && body.mfd === null) { body = { ...body }; delete body.mfd; delete body.bbd; }
   const r = await fetch(B + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', cookie: jar[who] ? `sid=${jar[who]}` : '' }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) { const m = sc.match(/sid=([^;]*)/); if (m) jar[who] = m[1]; }
   return { s: r.status, j: await r.json().catch(() => ({})) };
@@ -30,6 +32,8 @@ for (const id of [v1, v2, v3, v4]) { await call('hot', `/fg/rooms/${id}`, { acti
 
 // job typed at the room (no receiving lot needed)
 const lotA = 'LA' + sfx, lotB = 'LB' + sfx;
+t('start needs MFD/BBD for a new job', /MFD/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true, mfd: null })).j.error || ''));
+t('BBD must be after MFD', /BBD/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true, mfd: '2027-01-01', bbd: '2026-01-01' })).j.error || ''));
 t('start needs product + Lot', (await call('ra', `/fg/rooms/${v1}/start`, { pallet_tag: 'P1', cleared: true })).s === 400);
 t('start needs pallet tag', (await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, cleared: true })).s === 400);
 t('warehouse role cannot start', (await call('rw', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true })).s === 403);
@@ -39,9 +43,11 @@ r = await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', produ
 t('start V1 with typed product/Lot creates the job', r.s === 200 && r.j.job_id, r.j);
 const jA = r.j.job_id;
 r = await call('ra', `/fg/jobs/${jA}`);
+t('job stores MFD/BBD from the room', r.j.job.mfd === '2026-11-15' && r.j.job.bbd === '2027-03-14', r.j.job);
 t('job stores Lot upper-case + tag upper-case', r.j.job.lot_no === lotA.toUpperCase() && r.j.openRounds[0]?.pallet_tag === 'P1', r.j.job);
 t('room busy: cannot start again', (await call('ra', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P2' })).s === 400);
 t('pallet busy: cannot go to another room', /กำลังคัดอยู่ที่ห้อง V1/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P1', cleared: true })).j.error || ''));
+t('different MFD for the same job refused', /MFD ไม่ตรง/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P2', cleared: true, mfd: '2026-11-16', bbd: '2027-03-14' })).j.error || ''));
 r = await call('ra', `/fg/rooms/${v2}/start`, { product_name: 'choco pie', lot_no: lotA, pallet_tag: 'P2', cleared: true });
 t('same product+Lot typed again reuses the job (V2)', r.s === 200 && r.j.job_id === jA, r.j);
 r = await call('ra', '/fg/jobs', { product_name: 'Chips', lot_no: lotB, packs_expected: 50, focus: 'm3' });
@@ -63,7 +69,8 @@ r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 60, reject_codes: [
 t('crew stored with staff count (distinct names)', r.j.rows[0].staff_count === 4 && JSON.parse(r.j.rows[0].crew).points['2'] === 'แบ๋ว' && JSON.parse(r.j.rows[0].crew).basket_pcs === 64, r.j.rows[0]);
 t('rejects grouped by checkpoint (m3 → 1)', r.j.rejectsByPoint['1'] === 2, r.j.rejectsByPoint);
 await call('rb', `/fg/rooms/${v4}/start`, { product_name: 'Total test', lot_no: 'T' + sfx, pallet_tag: 'T1', cleared: true });
-const rt = await call('rb', `/fg/rooms/${v4}/finish`, { packs_total: 50, reject_codes: [{ code: 'm5', qty: 3, point: 7 }] });
+const rt = await call('rb', `/fg/rooms/${v4}/finish`, { packs_total: 50, reject_codes: [{ code: 'm5', qty: 3, point: 7 }], crew: { ...CREW, nd: [1, 2, 7, 9] } });
+t('Not Detect stored per checkpoint (not on a point with rejects, not unknown)', JSON.stringify(JSON.parse(rt.j.rows.at(-1).crew).nd) === '[1,2]', rt.j.rows.at(-1).crew);
 t('packs_total → pass = total − rejects, reject kept on row 7', rt.j.rows.at(-1).packs_pass === 47 && rt.j.rows.at(-1).packs_in === 50 && rt.j.rejectsByPoint['7'] === 3, rt.j.rows.at(-1));
 t('board remembers room crew', (await call('ra', '/fg/rooms')).j.rooms.find((x) => x.code === 'V1').crew?.stacker === 'ต้อม');
 t('finish V1 partial: row with room + pallet', r.s === 200 && r.j.rows[0].room_code === 'V1' && r.j.rows[0].packs_in === 62 && r.j.rows[0].pallet_tag === 'P1', r.j.rows);
@@ -110,7 +117,11 @@ r = await call('ra', `/fg/jobs/${jA}`);
 t('recon diff 5 blocks release', r.j.recon.diff === 5 && r.j.releaseBlockers.some((b) => /ผลต่าง/.test(b)), r.j.recon);
 await call('ra', `/fg/jobs/${jA}`, { packs_expected: 200 }, 'PATCH');
 r = await call('ra', `/fg/jobs/${jA}`);
-t('rejects need approved destination', r.j.recon.diff === 0 && r.j.releaseBlockers.length === 1 && /ปลายทาง/.test(r.j.releaseBlockers[0]), r.j.releaseBlockers);
+t('rejects need approved destination + 2 defect photos of the day', r.j.recon.diff === 0 && r.j.releaseBlockers.length === 2 && /ปลายทาง/.test(r.j.releaseBlockers[0]) && /แนบรูปตำหนิ/.test(r.j.releaseBlockers[1]), r.j.releaseBlockers);
+const day = r.j.daily[0].date; const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+for (let i = 0; i < 2; i++) await call('ra', '/attachments', { entity: 'sort_day', entity_id: `${jA}_${day}`, name: `d${i}.png`, mime: 'image/png', data: PNG, caption: 'm3 ซองยับ' });
+r = await call('ra', `/fg/jobs/${jA}`);
+t('2 day photos clear the photo blocker', r.j.daily[0].photos === 2 && r.j.releaseBlockers.length === 1, r.j.releaseBlockers);
 t('QC cannot record destination', (await call('ra', `/fg/jobs/${jA}/disposition`, { destroy: 2 })).s === 403);
 t('destination sum must match', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 1 })).s === 400);
 t('destination recorded', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 0, secondary: 2, recipient: 'ร้านมือสอง' })).s === 200);
@@ -153,5 +164,29 @@ t('same pallet into two rooms at once: only one wins', [x1.s, x2.s].filter((s) =
 for (const id of [v1, v2]) await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'test end' });
 t('HoT adds room V9', [200, 400].includes((await call('hot', '/fg/rooms', { code: 'V9' })).s));
 t('QC cannot add room', (await call('ra', '/fg/rooms', { code: 'V10' })).s === 403);
+// item master import (Excel paste) + picker list + English name on the job
+const code1 = 'T1IUMB' + sfx;
+r = await call('ra', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40g.' }] });
+t('QC cannot import item master', r.s === 403, r);
+t('import refuses duplicate codes in file', (await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'a' }, { code: code1, name: 'b' }] })).s === 400);
+t('import refuses bad code', (await call('hot', '/master/skus/import', { rows: [{ code: 'ab cd', name: 'a' }] })).s === 400);
+r = await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40g.' }, { code: code1 + 'B', name: 'ยูมิยูมิ ซอฟท์เค้ก 43 กรัม', name_en: 'UmiUmi Soft Cake 43g.', shelf_life_days: 120 }] });
+t('import adds new codes', r.s === 200 && r.j.added === 2, r.j);
+r = await call('hot', '/master/skus/import', { rows: [{ code: code1, name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', name_en: 'UmiUmi Mini Cream Cake 40 g' }, { code: code1 + 'B', name: 'ยูมิยูมิ ซอฟท์เค้ก 43 กรัม', name_en: 'UmiUmi Soft Cake 43g.' }] });
+t('re-import updates changed rows only', r.j.added === 0 && r.j.updated === 1 && r.j.same === 1, r.j);
+r = await call('ra', '/fg/skus');
+t('picker list has the imported item with English name', r.j.some((x) => x.code === code1 && x.name_en === 'UmiUmi Mini Cream Cake 40 g'), r.j.length);
+r = await call('ra', '/fg/jobs', { product_name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', product_code: code1, lot_no: 'SK' + sfx });
+t('job shows English name from the item master', r.j.job.name_en === 'UmiUmi Mini Cream Cake 40 g' && r.j.job.in_master === 1, r.j.job);
+// customer master import (Code · New Name)
+const cc = 'CTT' + sfx + '-001';
+t('QC cannot import customers', (await call('ra', '/master/customers/import', { rows: [{ code: cc, name: 'x' }] })).s === 403);
+r = await call('hot', '/master/customers/import', { rows: [{ code: cc, name: 'บริษัท ทดสอบ จำกัด' }, { code: cc + 'B', name: 'นาย ทดสอบ ระบบ' }] });
+t('customer import adds 2', r.s === 200 && r.j.added === 2, r.j);
+r = await call('hot', '/master/customers/import', { rows: [{ code: cc, name: 'บริษัท ทดสอบ จำกัด (มหาชน)' }, { code: cc + 'B', name: 'นาย ทดสอบ ระบบ' }] });
+t('customer re-import updates 1, same 1', r.j.updated === 1 && r.j.same === 1, r.j);
+r = await call('hot', '/master/customers');
+t('customer in master with default min remaining 50%', r.j.some((x) => x.code === cc && x.name === 'บริษัท ทดสอบ จำกัด (มหาชน)' && x.min_remaining_pct === 50));
+t('unknown master import kind 404', (await call('hot', '/master/suppliers/import', { rows: [{ code: 'A', name: 'b' }] })).s === 404);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);

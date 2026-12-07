@@ -9,7 +9,7 @@ export function registerPhase2(app, h) {
 
   // ---------- attachments (photos) ----------
   const ENTITIES = ['container', 'pallet_inspection', 'ncr', 'complaint', 'form_record', 'capa', 'scar', 'sorting',
-    'audit_item', 'training_record', 'supplier_eval', 'dispatch', 'dar', 'document'];
+    'audit_item', 'training_record', 'supplier_eval', 'dispatch', 'dar', 'document', 'sort_day'];
   const MAX_B64 = 1_400_000; // ~1 MB image; the browser resizes to 1600 px JPEG before upload
   app.get('/api/attachments', async (c) => {
     const e = c.req.query('entity'), id = c.req.query('entity_id');

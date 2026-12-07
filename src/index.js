@@ -8,7 +8,7 @@ import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
 import { registerFg, FG_MIGRATION, FG_V5, FG_V7 } from './fg.js';
-import { registerFgSort, FG_V8 } from './fgsort.js';
+import { registerFgSort, FG_V8, FG_V9 } from './fgsort.js';
 import { migrateV4, applyMasterList } from './docmap.js';
 import { migrateV5 } from './rev00.js';
 import { registerDocControl, DC_V6, FILL_DIST } from './doccontrol.js';
@@ -183,6 +183,10 @@ const MIGRATIONS = [
   } },
   // v8 = 100% sorting as its own process: sorting jobs typed by the sorting team (product + Lot), rooms V1–V8, rounds per pallet
   { v: 8, apply: async (db) => { for (const sql of FG_V8) await db.prepare(sql).run(); } },
+  // v9 = MFD / BBD on sorting jobs (typed when a round starts)
+  { v: 9, apply: async (db) => {
+    for (const sql of FG_V9) { try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; } }
+  } },
 ];
 let schemaReady = false;
 async function migrate(db) {
@@ -324,8 +328,53 @@ app.put('/api/settings/:key', async (c) => {
 const MASTER = {
   suppliers: ['code', 'name', 'country', 'certificate', 'cert_expiry', 'asl_status', 'risk_level', 'status'],
   customers: ['code', 'name', 'min_remaining_pct', 'complaint_ack_days', 'complaint_report_days', 'status'],
-  skus: ['code', 'name', 'supplier_id', 'fda_no', 'fda_expiry', 'shelf_life_days', 'allergens', 'may_contain', 'label_ref', 'max_temp', 'max_rh', 'status'],
+  skus: ['code', 'name', 'name_en', 'supplier_id', 'fda_no', 'fda_expiry', 'shelf_life_days', 'allergens', 'may_contain', 'label_ref', 'max_temp', 'max_rh', 'status'],
 };
+// item master import: rows pasted from Excel / CSV, matched by code (new code = insert, existing = update the given fields)
+const IMPORT_COLS = { skus: ['name', 'name_en', 'shelf_life_days', 'fda_no', 'allergens', 'may_contain'], customers: ['name'] };
+app.post('/api/master/:kind/import', async (c) => {
+  need(c, 'master');
+  const kind = c.req.param('kind'); if (!IMPORT_COLS[kind]) fail(404, 'ไม่พบ');
+  const label = kind === 'skus' ? 'ทะเบียนสินค้า' : 'ทะเบียนลูกค้า';
+  const b = await c.req.json(); const db = c.env.DB; const u = c.get('user');
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  if (!rows.length) fail(400, 'ไม่มีรายการที่จะนำเข้า');
+  if (rows.length > 3000) fail(400, 'นำเข้าได้ครั้งละไม่เกิน 3,000 รายการ');
+  const seen = new Set(); const clean = [];
+  rows.forEach((r, i) => {
+    const code = String(r.code || '').trim(); const name = String(r.name || '').trim();
+    if (!code || !name) fail(400, `แถวที่ ${i + 1}: ต้องมีรหัสและชื่อ`);
+    if (code.length > 40 || !/^[A-Za-z0-9._\-\/]+$/.test(code)) fail(400, `แถวที่ ${i + 1}: รหัส "${code}" ใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข . _ - /`);
+    if (seen.has(code.toUpperCase())) fail(400, `แถวที่ ${i + 1}: รหัส ${code} ซ้ำในไฟล์`);
+    seen.add(code.toUpperCase());
+    const x = { code, name: name.slice(0, 200) };
+    if (kind !== 'skus') { clean.push(x); return; }
+    if (r.name_en) x.name_en = String(r.name_en).trim().slice(0, 200);
+    if (r.shelf_life_days !== undefined && r.shelf_life_days !== '') { const d = Number(r.shelf_life_days); if (!Number.isInteger(d) || d < 1 || d > 3650) fail(400, `แถวที่ ${i + 1}: อายุสินค้า (วัน) ไม่ถูกต้อง`); x.shelf_life_days = d; }
+    for (const k of ['fda_no', 'allergens', 'may_contain']) if (r[k]) x[k] = String(r[k]).trim().slice(0, 200);
+    clean.push(x);
+  });
+  const existing = new Map((await all(db, `SELECT * FROM ${kind}`)).map((s) => [s.code.toUpperCase(), s]));
+  const stmts = []; let added = 0, updated = 0, same = 0;
+  for (const x of clean) {
+    const e = existing.get(x.code.toUpperCase());
+    if (!e) {
+      const k = Object.keys(x); added++;
+      stmts.push(db.prepare(`INSERT INTO ${kind} (${k.join(', ')}, created_by) VALUES (${k.map(() => '?').join(', ')}, ?)`).bind(...k.map((q) => x[q]), u.id));
+    } else {
+      const ch = IMPORT_COLS[kind].filter((q) => x[q] !== undefined && String(x[q]) !== String(e[q] ?? ''));
+      if (!ch.length) { same++; continue; }
+      updated++;
+      stmts.push(db.prepare(`UPDATE ${kind} SET ${ch.map((q) => `${q} = ?`).join(', ')} WHERE id = ?`).bind(...ch.map((q) => x[q]), e.id));
+      stmts.push(db.prepare('INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, old_json, new_json, reason) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(u.id, `${u.name} (${u.role})`, kind, String(e.id), 'UPDATE', JSON.stringify(Object.fromEntries(ch.map((q) => [q, e[q]]))), JSON.stringify(Object.fromEntries(ch.map((q) => [q, x[q]]))), b.reason || `นำเข้า${label}`));
+    }
+  }
+  stmts.push(db.prepare('INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json, reason) VALUES (?,?,?,?,?,?,?)')
+    .bind(u.id, `${u.name} (${u.role})`, kind, 'import', 'IMPORT', JSON.stringify({ rows: clean.length, added, updated, same }), b.reason || `นำเข้า${label}`));
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  return c.json({ rows: clean.length, added, updated, same });
+});
 app.get('/api/master/:kind', async (c) => {
   const kind = c.req.param('kind'); if (!MASTER[kind]) fail(404, 'ไม่พบ');
   const sql = kind === 'skus'

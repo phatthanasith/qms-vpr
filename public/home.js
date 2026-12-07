@@ -28,10 +28,13 @@ const MOD = {
 };
 // legacy receiving/sorting screens (before the FG module) stay reachable from the FG app, not as cards
 const LEGACY = ['#/receiving', '#/sorting'];
+// hidden for now (Neng 2026-12-07): QC's part ends at 100% sorting + daily summary; dispatch is the warehouse's job outside this app.
+// Page, API and data stay, so traceability/mass balance still read old dispatch records and the card can come back by removing it here.
+const HIDDEN = ['#/dispatch'];
 function moduleGroups() {
   return NAV.map(([g, items]) => {
     let list = items.map(([href, t]) => [href === '#/' ? '#/dashboard' : href, href === '#/' ? 'Dashboard & KPI' : t])
-      .filter(([href]) => !LEGACY.includes(href) && href !== '#/fg');
+      .filter(([href]) => !LEGACY.includes(href) && !HIDDEN.includes(href) && href !== '#/fg');
     if (g === 'หน้างาน') list = [['/fg/', 'ตรวจรับ & คัด FG นำเข้า'], ...list];
     return [g, list];
   });

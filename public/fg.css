@@ -156,3 +156,11 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-cphead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
 .fg-cphead small { flex-basis: 100%; order: 3; } .fg-cpsum { margin-left: auto; color: #B42B32; font-weight: 600; }
 .fg-cp label { margin: 0 0 6px; } .fg-cp select { flex: 1; min-width: 0; }
+.fg-dayrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid #eef0f4; }
+.fg-dayrow > div:first-child { flex: 1 1 200px; }
+
+.fg-sugwrap { position: relative; }
+.fg-sugg { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; background: #fff; border: 1px solid #c9ccd1; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.15); max-height: 320px; overflow-y: auto; margin-top: 2px; }
+.fg-sugg button { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #eee; padding: 10px 12px; font: inherit; color: inherit; cursor: pointer; }
+.fg-sugg button:hover { background: #fdf0f1; }
+.fg-sugg button b { font-weight: 600; } .fg-sugg button .mono { color: #922729; font-size: .9em; } .fg-sugg button small { color: #666; width: 100%; }
