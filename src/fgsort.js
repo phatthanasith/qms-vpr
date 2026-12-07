@@ -16,10 +16,10 @@ export const FG_V8 = [
     created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS fg_job_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES fg_sort_jobs(id),
     room_id INTEGER REFERENCES fg_rooms(id), pallet_tag TEXT NOT NULL, packs_in INTEGER NOT NULL, packs_pass INTEGER NOT NULL, packs_reject INTEGER NOT NULL,
-    reject_codes TEXT, sorted_by INTEGER, started TEXT, finished TEXT, work_date TEXT, note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+    reject_codes TEXT, crew TEXT, staff_count INTEGER, sorted_by INTEGER, started TEXT, finished TEXT, work_date TEXT, note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS fg_job_checks (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES fg_sort_jobs(id),
     pallet_tag TEXT NOT NULL, stack_no INTEGER NOT NULL, critical_count INTEGER NOT NULL, major_count INTEGER NOT NULL, minor_count INTEGER NOT NULL,
-    result TEXT NOT NULL, checked_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+    result TEXT NOT NULL, fail_points TEXT, checked_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS fg_room_rounds (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL REFERENCES fg_rooms(id),
     job_id INTEGER NOT NULL REFERENCES fg_sort_jobs(id), pallet_tag TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', cleared INTEGER NOT NULL DEFAULT 0,
     started_by INTEGER, started_at TEXT NOT NULL DEFAULT (datetime('now')), ended_by INTEGER, ended_at TEXT, row_id INTEGER, note TEXT)`,
@@ -69,7 +69,9 @@ export function jobView(job, rows, checks, openRounds) {
     else if (recon.diff !== 0) b.push(`ผลต่างกระทบยอด = ${recon.diff} (ยอดรับ − ผ่าน − คัดออก ต้องเท่ากับ 0)`);
     if (reject && !job.dispo_approved_by) b.push('ปลายทางสินค้าคัดออกยังไม่ได้รับอนุมัติจาก Head of Technical');
   }
-  return { job, rows, checks, openRounds, pallets, postSort, daily, recon, rejectsByCode: R.rejectsByCode(rows), releaseBlockers: b };
+  const byCode = R.rejectsByCode(rows); const rejectsByPoint = {};
+  for (const [code, n] of Object.entries(byCode)) { const p = R.checkpointOf(code); rejectsByPoint[p] = (rejectsByPoint[p] || 0) + n; }
+  return { job, rows, checks, openRounds, pallets, postSort, daily, recon, rejectsByCode: byCode, rejectsByPoint, releaseBlockers: b };
 }
 
 export function registerFgSort(app, h) {
@@ -174,12 +176,13 @@ export function registerFgSort(app, h) {
       FROM fg_room_rounds o JOIN fg_sort_jobs j ON j.id = o.job_id LEFT JOIN users u ON u.id = o.started_by WHERE o.status = 'open'`);
     const last = await all(db, `SELECT o.room_id, o.job_id, j.product_name, j.lot_no, o.ended_at FROM fg_room_rounds o JOIN fg_sort_jobs j ON j.id = o.job_id
       WHERE o.id IN (SELECT MAX(id) FROM fg_room_rounds WHERE status = 'closed' GROUP BY room_id)`);
+    const crews = await all(db, `SELECT room_id, crew FROM fg_job_rows WHERE id IN (SELECT MAX(id) FROM fg_job_rows WHERE room_id IS NOT NULL AND crew IS NOT NULL AND crew != 'null' GROUP BY room_id)`);
     const day = await all(db, `SELECT room_id, COUNT(*) rounds, SUM(packs_in) packs_in, SUM(packs_pass) pass, SUM(packs_reject) reject
       FROM fg_job_rows WHERE work_date = ? AND room_id IS NOT NULL GROUP BY room_id`, today);
     const report = await all(db, `SELECT r.work_date, m.code room, COUNT(*) rounds, COUNT(DISTINCT r.job_id) jobs, SUM(r.packs_in) packs_in, SUM(r.packs_pass) pass, SUM(r.packs_reject) reject
       FROM fg_job_rows r JOIN fg_rooms m ON m.id = r.room_id WHERE r.work_date >= date(?, '-6 days') GROUP BY r.work_date, m.code ORDER BY r.work_date DESC, m.sort_order`, today);
     return c.json({ today, report, rooms: rooms.map((r) => ({ ...r, round: open.find((o) => o.room_id === r.id) || null,
-      last: last.find((x) => x.room_id === r.id) || null, today: day.find((x) => x.room_id === r.id) || null })) });
+      last: last.find((x) => x.room_id === r.id) || null, crew: JSON.parse(crews.find((x) => x.room_id === r.id)?.crew || 'null'), today: day.find((x) => x.room_id === r.id) || null })) });
   });
   app.post('/api/fg/rooms', async (c) => {
     need(c, 'fg_hold');
@@ -247,14 +250,20 @@ export function registerFgSort(app, h) {
     const pass = Number(b.packs_pass);
     if (!Number.isInteger(pass) || pass < 0) fail(400, 'จำนวนซองที่ผ่านต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
     const reject = codes.reduce((a, x) => a + x.qty, 0); const packsIn = pass + reject;
+    const crewIn = b.crew && typeof b.crew === 'object' ? b.crew : null;
+    const ce = R.crewError(crewIn); if (ce) fail(400, ce);
+    const crew = crewIn ? { points: Object.fromEntries(Object.entries(crewIn.points || {}).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v)),
+      stacker: String(crewIn.stacker || '').trim() || null, basket_pcs: crewIn.basket_pcs ? Number(crewIn.basket_pcs) : null } : null;
+    const names = R.crewNames(crew);
+    if (!names.length) fail(400, 'กรอกชื่อพนักงานคัดอย่างน้อย 1 จุดตรวจ (ใบ FO-VPR-WH-02 ข้อ 2.1)');
     if (packsIn < 1) fail(400, 'ยังไม่มีจำนวนที่คัด');
     const u = c.get('user');
-    const stmts = [db.prepare(`INSERT INTO fg_job_rows (job_id, room_id, pallet_tag, packs_in, packs_pass, packs_reject, reject_codes, sorted_by, started, finished, work_date, note)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(v.job.id, room.id, round.pallet_tag, packsIn, pass, reject, JSON.stringify(codes), u.id,
+    const stmts = [db.prepare(`INSERT INTO fg_job_rows (job_id, room_id, pallet_tag, packs_in, packs_pass, packs_reject, reject_codes, crew, staff_count, sorted_by, started, finished, work_date, note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(v.job.id, room.id, round.pallet_tag, packsIn, pass, reject, JSON.stringify(codes), JSON.stringify(crew), names.length, u.id,
       hhmm(b.started) || bkkHHMM(round.started_at), hhmm(b.finished), R.workDate(), b.note || null),
     db.prepare(`UPDATE fg_room_rounds SET status = 'closed', ended_by = ?, ended_at = datetime('now'), note = ?,
       row_id = (SELECT MAX(id) FROM fg_job_rows WHERE job_id = ? AND pallet_tag = ?) WHERE id = ? AND status = 'open'`).bind(u.id, b.note || null, v.job.id, round.pallet_tag, round.id),
-    audit(c, v.job.id, 'บันทึกการคัด', { room: room.code, pallet: round.pallet_tag, packs_in: packsIn, pass, reject, codes })];
+    audit(c, v.job.id, 'บันทึกการคัด', { room: room.code, pallet: round.pallet_tag, packs_in: packsIn, pass, reject, codes, crew })];
     const crit = codes.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev));
     if (crit.length) {
       const hp = holdPatch(`พบ ${crit.map((x) => `${x.code} (${R.DEFECT[x.code].name}) ${x.qty} ซอง`).join(', ')} ระหว่างคัด พาเลท ${round.pallet_tag} ห้อง ${room.code} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
@@ -290,8 +299,11 @@ export function registerFgSort(app, h) {
     const cnt = { critical: intOr(b.critical), major: intOr(b.major), minor: intOr(b.minor) };
     if (Object.values(cnt).some((x) => !Number.isInteger(x) || x < 0)) fail(400, 'จำนวน C / Ma / Mi ต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
     const result = R.postSortCheckPass(cnt, !!v.job.strict_mode) ? 'pass' : 'fail';
-    const stmts = [db.prepare(`INSERT INTO fg_job_checks (job_id, pallet_tag, stack_no, critical_count, major_count, minor_count, result, checked_by) VALUES (?,?,?,?,?,?,?,?)`)
-      .bind(v.job.id, tag, stack, cnt.critical, cnt.major, cnt.minor, result, u.id), audit(c, v.job.id, 'สุ่มตรวจหลังคัด', { pallet: tag, stack_no: stack, ...cnt, result })];
+    const fp = [...new Set((Array.isArray(b.fail_points) ? b.fail_points : []).map(Number))];
+    if (fp.some((n) => !R.CHECKPOINTS.some((c) => c.no === n))) fail(400, 'จุดตรวจที่ไม่ผ่านต้องเป็น 1–7');
+    if (cnt.critical + cnt.major + cnt.minor > 0 && !fp.length) fail(400, 'พบตำหนิในตะกร้า ระบุจุดตรวจที่พบด้วย (ใบ FO-VPR-WH-02 ข้อ 2.2)');
+    const stmts = [db.prepare(`INSERT INTO fg_job_checks (job_id, pallet_tag, stack_no, critical_count, major_count, minor_count, result, fail_points, checked_by) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .bind(v.job.id, tag, stack, cnt.critical, cnt.major, cnt.minor, result, fp.length ? JSON.stringify(fp) : null, u.id), audit(c, v.job.id, 'สุ่มตรวจหลังคัด', { pallet: tag, stack_no: stack, ...cnt, result, fail_points: fp })];
     if (cnt.critical > 0) {
       const hp = holdPatch(`พบ Critical ${cnt.critical} ชิ้นในตะกร้าสุ่มหลังคัด พาเลท ${tag} ตั้งที่ ${stack} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
       stmts.push(patch(db, v.job.id, hp), audit(c, v.job.id, 'Hold ทั้ง Lot', hp, hp.hold_reason));

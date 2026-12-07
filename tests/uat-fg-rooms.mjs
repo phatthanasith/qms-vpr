@@ -2,7 +2,12 @@
 // post-sort baskets, Hold on Critical, reject destinations, reconciliation, release. Run against `npx wrangler dev` on any state.
 const B = process.env.B || 'http://localhost:8787/api';
 const jar = {};
+const CREW = { points: { 1: 'ปุ้ย', 2: 'แบ๋ว', 3: 'แบ๋ว', 4: 'หนุ่ย', 5: 'หนุ่ย', 6: 'หนุ่ย' }, stacker: 'ต้อม', basket_pcs: 64 };
 async function call(who, path, body, method) {
+  // every finished round carries the room crew and every failed basket names its checkpoint, unless a test says otherwise
+  if (body && /\/finish$/.test(path) && !('crew' in body)) body = { ...body, crew: CREW };
+  if (body && /\/checks$/.test(path) && !('fail_points' in body) && (body.critical || body.major || body.minor)) body = { ...body, fail_points: [6] };
+  if (body && body.crew === null) { body = { ...body }; delete body.crew; }
   const r = await fetch(B + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', cookie: jar[who] ? `sid=${jar[who]}` : '' }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) { const m = sc.match(/sid=([^;]*)/); if (m) jar[who] = m[1]; }
   return { s: r.status, j: await r.json().catch(() => ({})) };
@@ -51,7 +56,13 @@ t('HoT cannot close a busy room', (await call('hot', `/fg/rooms/${v1}`, { active
 // finish rounds
 t('finish: bad defect code', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 10, reject_codes: [{ code: 'ZZ', qty: 1 }] })).s === 400);
 t('finish: nothing sorted', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 0 })).s === 400);
+t('finish without crew names refused', /ชื่อพนักงาน/.test((await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 10, crew: null })).j.error || ''));
+t('finish: unknown checkpoint refused', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 10, crew: { points: { 9: 'x' } } })).s === 400);
+t('finish: bad basket size refused', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 10, crew: { points: { 1: 'x' }, basket_pcs: -2 } })).s === 400);
 r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 60, reject_codes: [{ code: 'm3', qty: 2 }], note: 'partial' });
+t('crew stored with staff count (distinct names)', r.j.rows[0].staff_count === 4 && JSON.parse(r.j.rows[0].crew).points['2'] === 'แบ๋ว' && JSON.parse(r.j.rows[0].crew).basket_pcs === 64, r.j.rows[0]);
+t('rejects grouped by checkpoint (m3 → 1)', r.j.rejectsByPoint['1'] === 2, r.j.rejectsByPoint);
+t('board remembers room crew', (await call('ra', '/fg/rooms')).j.rooms.find((x) => x.code === 'V1').crew?.stacker === 'ต้อม');
 t('finish V1 partial: row with room + pallet', r.s === 200 && r.j.rows[0].room_code === 'V1' && r.j.rows[0].packs_in === 62 && r.j.rows[0].pallet_tag === 'P1', r.j.rows);
 t('pallet P1 not in a room any more', !r.j.pallets.find((p) => p.tag === 'P1').in_room, r.j.pallets);
 r = await call('rb', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P1' });
@@ -77,7 +88,10 @@ t('blocked: no expected qty, post-sort missing', r.j.releaseBlockers.some((b) =>
 t('release refused while blocked', (await call('rh', `/fg/jobs/${jA}/release`, { password: PW })).s === 400);
 t('sampler who sorted P2 refused', (await call('ra', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: 1, critical: 0, major: 0, minor: 0 })).s === 403);
 t('check on unknown pallet refused', (await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P9', stack_no: 1, critical: 0, major: 0, minor: 0 })).s === 400);
+t('defect found in basket needs checkpoint', /จุดตรวจ/.test((await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: 3, critical: 0, major: 0, minor: 3, fail_points: [] })).j.error || ''));
+t('checkpoint must be 1–7', (await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: 3, critical: 0, major: 0, minor: 3, fail_points: [8] })).s === 400);
 for (const s of [1, 3, 5]) await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: s, critical: 0, major: 0, minor: s === 3 ? 3 : 0 });
+t('failed basket stores checkpoint', JSON.parse((await call('rb', `/fg/jobs/${jA}`)).j.checks.find((c) => c.result === 'fail').fail_points)[0] === 6);
 r = await call('rb', `/fg/jobs/${jA}`);
 const p2 = r.j.postSort.find((x) => x.pallet_id === 'P2');
 t('stack 3 fail → re-sample todo', /สุ่มซ้ำ/.test(p2.stacks.find((x) => x.stack === 3).todo || ''), p2);

@@ -148,3 +148,7 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-palopt { position: relative; }
 .fg-stackrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #eef0f4; }
 .fg-stackrow .alert { flex-basis: 100%; margin: 4px 0 0; }
+.fg-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 12px; }
+.fg-crew label { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 8px; margin: 0; }
+.fg-crew label span { font-size: 14px; line-height: 1.2; }
+.fg-pts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
