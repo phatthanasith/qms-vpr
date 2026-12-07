@@ -321,27 +321,149 @@ PAGES['#/fg/lot'] = async () => {
     <div id="fgtab">${tab === 'hist' ? histTab() : recvTab()}</div></div>`;
 };
 
-// ---------- 100% sorting module (Q20/1): queue of lots ready to sort, multi-day sessions per lot ----------
+// ---------- 100% sorting module (Q20/1): room board V1–V8, queue of lots ready to sort, per-room daily report ----------
+let ROOMS = null;
+const hhmmNow = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(11, 16);
+const bkkTime = (iso) => (iso ? new Date(Date.parse(String(iso).replace(' ', 'T') + 'Z') + 7 * 3600000).toISOString().slice(11, 16) : '');
+function roomCard(r) {
+  const o = r.round; const td = r.today;
+  const today = td ? `<div class="muted" style="font-size:13px">วันนี้ ${td.rounds} รอบ · คัด <b class="mono">${num(td.packs_in)}</b> · ออก <span class="mono">${num(td.reject)}</span></div>` : '<div class="muted" style="font-size:13px">วันนี้ยังไม่มีรอบ</div>';
+  if (!r.active) return `<div class="fg-room off"><div class="row space"><b class="code">${esc(r.code)}</b><span class="fg-tag">ปิดใช้งาน</span></div></div>`;
+  if (!o) return `<a class="fg-room free" href="#/fg/room?id=${r.id}"><div class="row space"><b class="code">${esc(r.code)}</b><span class="fg-tag ok">ว่าง</span></div>
+    <div class="muted" style="font-size:13px">${r.last ? `รอบก่อน: ${esc(r.last.product_name)} · ${mono(r.last.lot_no)}` : 'ยังไม่เคยใช้'}</div>${today}
+    ${isWorker() ? '<span class="fg-btn sm primary">▶ เริ่มรอบ</span>' : ''}</a>`;
+  const held = o.lot_status === 'hold';
+  return `<a class="fg-room busy ${held ? 'held' : ''}" href="#/fg/room?id=${r.id}"><div class="row space"><b class="code">${esc(r.code)}</b>${held ? chip('H') : '<span class="fg-tag warn">กำลังคัด</span>'}</div>
+    <div class="t">${esc(o.product_name)}</div><div>Lot ${mono(o.lot_no)} · พาเลท <b class="mono">${o.pallet_no}</b>${o.strict_mode ? ' <span class="fg-tag strict">เข้มงวด</span>' : ''}</div>
+    <div class="muted" style="font-size:13px">เริ่ม ${bkkTime(o.started_at)} · ${esc(o.started_name || '')}</div>${today}
+    ${held ? '<div class="alert red" style="margin:4px 0 0;padding:4px 8px">Lot ถูก Hold หยุดคัด</div>' : isWorker() ? '<span class="fg-btn sm">■ จบรอบ</span>' : ''}</a>`;
+}
 PAGES['#/fg/sort'] = async () => {
-  const d = await api('/fg/lots?filter=sort');
-  const today = R.workDate(new Date().toISOString());
-  const row = (l) => { const tot = lotToSort(l); const pct = tot ? Math.round((l.sorted_packs / tot) * 1000) / 10 : 0;
+  const [d, rm] = await Promise.all([api('/fg/lots?filter=sort'), api('/fg/rooms')]);
+  ROOMS = rm;
+  const today = rm.today;
+  const inRooms = (id) => rm.rooms.filter((r) => r.round?.lot_id === id).map((r) => r.code);
+  const row = (l) => { const tot = lotToSort(l); const pct = tot ? Math.round((l.sorted_packs / tot) * 1000) / 10 : 0; const rs = inRooms(l.id);
     return `<a class="fg-lot" href="#/fg/sort/lot?id=${l.id}"><div class="row space"><div class="row">${chip(l.lot_result)} ${l.strict_mode ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : '<span class="fg-tag">คัดปกติ</span>'}
-        ${l.sorted_packs ? (l.last_sort_date === today ? '<span class="fg-tag ok">คัดวันนี้</span>' : '<span class="fg-tag warn">กำลังคัด (ค้างข้ามวัน)</span>') : '<span class="fg-tag">รอเริ่มคัด</span>'}</div>
+        ${rs.length ? `<span class="fg-tag ok">ห้อง ${rs.join(', ')}</span>` : l.sorted_packs ? (l.last_sort_date === today ? '<span class="fg-tag ok">คัดวันนี้</span>' : '<span class="fg-tag warn">ค้างข้ามวัน</span>') : '<span class="fg-tag">รอเริ่มคัด</span>'}</div>
         <span class="muted mono">${l.last_sort_date ? 'คัดล่าสุด ' + fmtDate(l.last_sort_date) : ''}</span></div>
       <div class="t">${esc(l.product_name)} ${l.product_code ? mono(l.product_code) : ''}</div>
       <div class="muted">Lot ${mono(l.lot_no)} · ตู้ ${mono(l.container_no)} · ${l.pallet_count} พาเลท</div>
       ${pbar(pct, `${num(l.sorted_packs)} / ${num(tot)} ซอง (${pct}%)`)}</a>`; };
-  const doing = d.lots.filter((l) => l.sorted_packs > 0), waiting = d.lots.filter((l) => !l.sorted_packs);
+  const doing = d.lots.filter((l) => l.sorted_packs > 0 || inRooms(l.id).length), waiting = d.lots.filter((l) => !l.sorted_packs && !inRooms(l.id).length);
+  const busy = rm.rooms.filter((r) => r.round).length, act = rm.rooms.filter((r) => r.active).length;
+  const rep = rm.report.length ? `<div class="tbl"><table><thead><tr><th>วันที่</th><th>ห้อง</th><th>คัด</th><th>ผ่าน</th><th>คัดออก</th><th>% ออก</th><th>รอบ</th><th>Lot</th></tr></thead><tbody>
+    ${rm.report.map((x) => `<tr class="${x.work_date === today ? 'sel' : ''}"><td class="mono">${fmtDate(x.work_date)}</td><td><b>${esc(x.room)}</b></td><td class="mono">${num(x.packs_in)}</td><td class="mono">${num(x.pass)}</td>
+      <td class="mono">${num(x.reject)}</td><td class="mono">${x.packs_in ? Math.round((x.reject / x.packs_in) * 1000) / 10 : 0}%</td><td class="mono">${x.rounds}</td><td class="mono">${x.lots}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted">ยังไม่มีการคัดผ่านห้องคัดใน 7 วันนี้</div>';
+  const admin = isHoT() ? `<details class="card"><summary><b>จัดการห้องคัด</b> (Head of Technical)</summary>
+    <div class="row" style="margin-top:8px">${rm.rooms.map((r) => `<button type="button" class="fg-btn sm ${r.active ? '' : 'primary'}" data-rtog="${r.id}" data-on="${r.active ? 0 : 1}">${r.active ? 'ปิด' : 'เปิด'} ${esc(r.code)}</button>`).join('')}</div>
+    <form id="fgradd" class="row" style="margin-top:8px"><input name="code" placeholder="รหัสห้องใหม่ เช่น V9" class="mono" required style="max-width:200px"><button class="fg-btn">+ เพิ่มห้อง</button></form></details>` : '';
   return `<div class="fgx"><h1>✂ คัด 100% (FO-VPR-WH-02)</h1>
-    <div class="sub">Lot ที่สุ่มครบทุกพาเลทแล้ว ผล P หรือ PC ที่ลงนามแล้ว · คัดได้หลายวันต่อ Lot บันทึกเป็นรอบรายพาเลท ระบบรวมยอดรายวันและยอดสะสมให้ · ปล่อยเข้า Q20 ทีละ Lot เมื่อคัดครบ</div>
-    <h2>กำลังคัด (${doing.length})</h2><div class="fg-lots">${doing.map(row).join('') || '<div class="card muted">ไม่มี Lot ที่กำลังคัด</div>'}</div>
-    <h2>รอเริ่มคัด (${waiting.length})</h2><div class="fg-lots">${waiting.map(row).join('') || '<div class="card muted">ไม่มี Lot รอคัด</div>'}</div></div>`;
+    <div class="sub">แตะห้องว่างเพื่อดึงพาเลทเข้าห้อง (1 ห้อง = 1 พาเลทต่อรอบ) · แตะห้องที่กำลังคัดเพื่อบันทึกยอดและจบรอบ · Lot เดียวกันคัดหลายห้องพร้อมกันได้ · ปล่อยเข้า Q20 ทีละ Lot</div>
+    <h2>กระดานห้องคัด Q20/1 <span class="muted" style="font-size:15px">กำลังคัด ${busy}/${act} ห้อง · ${fmtDate(today)}</span></h2>
+    <div class="fg-rooms">${rm.rooms.map(roomCard).join('')}</div>
+    <h2>Lot กำลังคัด (${doing.length})</h2><div class="fg-lots">${doing.map(row).join('') || '<div class="card muted">ไม่มี Lot ที่กำลังคัด</div>'}</div>
+    <h2>Lot รอเริ่มคัด (${waiting.length})</h2><div class="fg-lots">${waiting.map(row).join('') || '<div class="card muted">ไม่มี Lot รอคัด</div>'}</div>
+    <h2>สรุปรายห้อง 7 วัน</h2><div class="card">${rep}</div>${admin}</div>`;
+};
+PAGES['#/fg/sort'].bind = (root) => {
+  $$('[data-rtog]', root).forEach((b) => (b.onclick = () => act(() => api(`/fg/rooms/${b.dataset.rtog}`, { method: 'PATCH', body: { active: b.dataset.on === '1' } }), 'บันทึกแล้ว')));
+  const f = $('#fgradd', root); if (f) f.onsubmit = (e) => { e.preventDefault(); act(() => api('/fg/rooms', { body: formData(f) }), 'เพิ่มห้องคัดแล้ว'); };
+};
+
+// one room: start a round (pick lot + pallet, line clearance) or finish it (record pass / rejects)
+const RM = { lot: null, codes: {} };
+PAGES['#/fg/room'] = async () => {
+  const id = lotIdFromHash();
+  ROOMS = await api('/fg/rooms');
+  const room = ROOMS.rooms.find((r) => r.id === id);
+  if (!room) return '<div class="alert red">ไม่พบห้องคัด</div>';
+  const back = '<a href="#/fg/sort" class="muted">← กระดานห้องคัด</a>';
+  const o = room.round;
+  if (!o) {
+    if (!isWorker()) return `<div class="fgx">${back}<h1>ห้อง ${esc(room.code)} ว่าง</h1></div>`;
+    const q = (await api('/fg/lots?filter=sort')).lots;
+    if (RM.room !== id) Object.assign(RM, { room: id, lot: null, codes: {} });
+    let lotView = null;
+    if (RM.lot && q.some((l) => l.id === RM.lot)) lotView = await api(`/fg/lots/${RM.lot}`); else RM.lot = null;
+    const busyP = new Set(ROOMS.rooms.filter((r) => r.round).map((r) => r.round.pallet_id));
+    const pals = lotView ? lotView.progress.pallets.filter((p) => p.left > 0) : [];
+    const change = room.last && RM.lot && room.last.lot_id !== RM.lot;
+    return `<div class="fgx">${back}<h1>▶ เริ่มรอบ ห้อง ${esc(room.code)}</h1>
+      <form id="fgrs" class="fg-form">
+      <div class="card"><h2>1. Lot ที่จะคัด</h2>${q.length ? `<div class="fg-pick">${q.map((l) => `<button type="button" data-rlot="${l.id}" class="${RM.lot === l.id ? 'on' : ''}">
+          <b>${esc(l.product_name)}</b><span>Lot ${mono(l.lot_no)} · ตู้ ${mono(l.container_no)}</span><span>${chip(l.lot_result)} ${l.strict_mode ? 'คัดเข้มงวด' : 'คัดปกติ'} · คัดแล้ว ${num(l.sorted_packs)} / ${num(lotToSort(l))}</span></button>`).join('')}</div>`
+        : '<div class="muted">ไม่มี Lot ที่พร้อมคัด (ต้องสุ่มครบทุกพาเลท และผล P หรือ PC ที่ลงนามแล้ว)</div>'}</div>
+      ${lotView ? `<div class="card"><h2>2. พาเลทที่ดึงเข้าห้อง</h2>${pals.length ? `<div class="fg-pick">${pals.map((p) => {
+          const where = ROOMS.rooms.find((r) => r.round?.pallet_id === p.pallet_id);
+          const warn = JSON.parse(lotView.pallets.find((x) => x.id === p.pallet_id)?.findings || '[]').length;
+          return `<label class="fg-palopt ${busyP.has(p.pallet_id) ? 'dis' : ''}"><input type="radio" name="pallet_id" value="${p.pallet_id}" ${busyP.has(p.pallet_id) ? 'disabled' : ''} required>
+            <b>พาเลท ${p.pallet_no}</b><span>${where ? `กำลังคัดที่ห้อง ${esc(where.code)}` : `เหลือ ${num(p.left)} ซอง${p.sorted ? ' (คัดค้างไว้)' : ''}`}${warn ? ' · ⚠ พบตำหนิตอนสุ่ม' : ''}</span></label>`; }).join('')}</div>` : '<div class="muted">ทุกพาเลทคัดครบแล้ว</div>'}</div>` : ''}
+      ${change ? `<div class="card"><h2>3. เคลียร์ห้องก่อนเปลี่ยนสินค้า (Line clearance)</h2>
+        <div class="alert amber">รอบก่อนห้องนี้คัด <b>${esc(room.last.product_name)}</b> Lot ${mono(room.last.lot_no)} · ตรวจว่าไม่มีซอง ฉลาก ลัง หรือของคัดออกของรอบก่อนค้างในห้องและบนโต๊ะคัด</div>
+        <label class="fg-switch"><input type="checkbox" name="cleared" required> เคลียร์ห้องแล้ว ไม่มีสินค้าของรอบก่อนค้าง</label></div>` : ''}
+      <div class="alert amber">ตรวจ 7 จุด: ${R.SORT_CHECKPOINTS.join(' · ')}</div>
+      <button class="fg-btn primary wide" ${lotView && pals.length ? '' : 'disabled'}>▶ เริ่มคัดในห้อง ${esc(room.code)}</button></form></div>`;
+  }
+  // finish
+  const lv = await api(`/fg/lots/${o.lot_id}`);
+  if (RM.room !== id || RM.round !== o.id) Object.assign(RM, { room: id, round: o.id, codes: {} });
+  const pp = lv.progress.pallets.find((p) => p.pallet_id === o.pallet_id);
+  const held = lv.lot.status === 'hold';
+  return `<div class="fgx">${back}<h1>■ จบรอบ ห้อง ${esc(room.code)}</h1>
+    <div class="card fg-roomhead"><div class="t">${esc(o.product_name)} ${o.product_code ? mono(o.product_code) : ''}</div>
+      <div>Lot ${mono(o.lot_no)} · ตู้ ${mono(o.container_no)} · <b>พาเลท ${o.pallet_no}</b> ${o.strict_mode ? '<span class="fg-tag strict">คัดเข้มงวด</span>' : ''}</div>
+      <div class="muted">เริ่ม ${bkkTime(o.started_at)} โดย ${esc(o.started_name || '')} · พาเลทนี้คัดแล้ว ${num(pp?.sorted || 0)} / ${num(pp?.toSort || 0)} · เหลือ <b class="mono">${num(pp?.left || 0)}</b> ซอง</div>
+      <a href="#/fg/sort/lot?id=${o.lot_id}">ดูหน้าคัดของ Lot นี้ →</a></div>
+    ${held ? `<div class="alert red">${chip('H')} Lot ถูก Hold: ${esc(lv.lot.hold_reason || '')} → หยุดคัด แยกพาเลท ติดป้าย Hold แล้วปิดรอบนี้</div>` : isWorker() ? `<form class="card" id="fgrf"><h2 style="margin-top:0">บันทึกยอดของรอบนี้ (FO-VPR-WH-02)</h2>
+      <div class="fg-sec"><h3>ของคัดออก (รหัส × จำนวน)</h3><div class="row"><select id="fgrc">${R.DEFECTS.map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
+        <button type="button" class="fg-btn" id="fgrcadd">+ เพิ่มรหัส</button></div><div id="fgrclist"></div></div>
+      <div class="fg-grid"><label>จำนวนซองที่ผ่าน${stepper('packs_pass', 0, 0)}<button type="button" class="fg-btn sm" id="fgall" style="margin-top:6px">คัดครบพาเลท (ผ่าน = เหลือ − คัดออก)</button></label>
+        <label>เริ่ม<input type="time" name="started" value="${bkkTime(o.started_at)}"></label><label>เสร็จ / หยุด<input type="time" name="finished" value="${hhmmNow()}"></label></div>
+      <label>หมายเหตุ (เช่น หยุดคัด ค้างพาเลทไว้)<input name="note"></label>
+      <div class="muted" style="font-size:12px">คัดไม่จบพาเลท: บันทึกยอดที่คัดได้ แล้วติดป้าย "กำลังคัด" ที่พาเลท รอบหน้าดึงพาเลทเดิมเข้าห้องใดก็ได้ · พบ C → ระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>
+      <button class="fg-btn primary wide">บันทึกยอดและจบรอบ</button></form>` : ''}
+    ${isWorker() ? `<form class="card" id="fgrcancel"><h3 style="margin-top:0">${held ? 'ปิดรอบโดยไม่บันทึกยอด' : 'ยกเลิกรอบ (ดึงพาเลทผิด / ยังไม่ได้คัด)'}</h3>
+      <div class="row"><input name="reason" placeholder="เหตุผล" required style="flex:1"><button class="fg-btn">${held ? 'ปิดรอบ' : 'ยกเลิกรอบ'}</button></div></form>` : ''}</div>`;
+};
+PAGES['#/fg/room'].bind = (root) => {
+  const id = lotIdFromHash();
+  $$('[data-rlot]', root).forEach((b) => (b.onclick = () => { RM.lot = Number(b.dataset.rlot); route(); }));
+  const sf = $('#fgrs', root);
+  if (sf) sf.onsubmit = async (e) => {
+    e.preventDefault(); const fd = formData(sf);
+    try { await api(`/fg/rooms/${id}/start`, { body: { lot_id: RM.lot, pallet_id: Number(fd.pallet_id), cleared: !!sf.elements.cleared?.checked } }); toast('เริ่มรอบคัดแล้ว'); RM.lot = null; location.hash = '#/fg/sort'; }
+    catch (err) { toast(err.message, true); }
+  };
+  const ff = $('#fgrf', root);
+  if (ff) {
+    const list = $('#fgrclist', ff);
+    const draw = () => { list.innerHTML = Object.entries(RM.codes).map(([code, qty]) => `<div class="fg-frow"><span class="fg-code ${sevCls(code)}">${code}</span><span>${esc(R.DEFECT[code].name)}</span>${stepper('rc:' + code, qty, 0)}</div>`).join(''); };
+    draw();
+    $('#fgrcadd', ff).onclick = () => { const code = $('#fgrc', ff).value; RM.codes[code] = (RM.codes[code] || 0) + 1; draw(); };
+    wireSteppers(ff, (key, v, src) => { if (key.startsWith('rc:')) { const code = key.slice(3); RM.codes[code] = v; if (v <= 0 && src === 'click') { delete RM.codes[code]; draw(); } } });
+    const room = ROOMS.rooms.find((r) => r.id === id);
+    $('#fgall', ff).onclick = async () => {
+      const lv = await api(`/fg/lots/${room.round.lot_id}`); const p = lv.progress.pallets.find((x) => x.pallet_id === room.round.pallet_id);
+      const rej = Object.values(RM.codes).reduce((a, b) => a + b, 0); $('[data-num="packs_pass"]', ff).value = Math.max(0, p.left - rej);
+    };
+    ff.onsubmit = async (e) => {
+      e.preventDefault(); const fd = formData(ff);
+      const body = { packs_pass: parseInt($('[data-num="packs_pass"]', ff).value, 10) || 0, started: fd.started, finished: fd.finished, note: fd.note,
+        reject_codes: Object.entries(RM.codes).filter(([, q]) => q > 0).map(([code, qty]) => ({ code, qty })) };
+      try { const r = await api(`/fg/rooms/${id}/finish`, { body }); RM.codes = {}; toast(r.lot.status === 'hold' ? 'บันทึกแล้ว · พบ C → Lot ถูก Hold' : 'บันทึกยอดและจบรอบแล้ว', r.lot.status === 'hold'); location.hash = '#/fg/sort'; }
+      catch (err) { toast(err.message, true); }
+    };
+  }
+  const cb = $('#fgrcancel', root);
+  if (cb) cb.onsubmit = async (e) => { e.preventDefault();
+    try { await api(`/fg/rooms/${id}/cancel`, { body: formData(cb) }); toast('ปิดรอบแล้ว'); location.hash = '#/fg/sort'; } catch (err) { toast(err.message, true); } };
 };
 function progressCard() {
   const pg = CUR.progress; const today = R.workDate(new Date().toISOString());
   const stTh = { wait: '<span class="fg-tag">รอคัด</span>', doing: '<span class="fg-tag warn">กำลังคัด</span>', done: '<span class="fg-tag ok">คัดครบ</span>' };
-  const pal = pg.pallets.map((p) => `<tr><td class="mono">${p.pallet_no}</td><td>${stTh[p.state]}</td><td class="mono">${num(p.sorted)} / ${num(p.toSort)}</td>
+  const inRoom = (pid) => CUR.openRounds?.find((o) => o.pallet_id === pid)?.room_code;
+  const pal = pg.pallets.map((p) => `<tr><td class="mono">${p.pallet_no}</td><td>${inRoom(p.pallet_id) ? `<span class="fg-tag warn">กำลังคัด ห้อง ${esc(inRoom(p.pallet_id))}</span>` : stTh[p.state]}</td><td class="mono">${num(p.sorted)} / ${num(p.toSort)}</td>
     <td class="mono">${num(p.left)}</td><td class="mono">${num(p.pass)}</td><td class="mono">${num(p.reject)}</td></tr>`).join('');
   const days = pg.daily.map((x, i) => `<tr class="${x.date === today ? 'sel' : ''}"><td class="mono">${fmtDate(x.date)}<br><small class="muted">วันที่ ${i + 1}${x.date === today ? ' · วันนี้' : ''}</small></td><td class="mono">${num(x.packs_in)}</td>
     <td class="mono"><b>${num(x.cumulative)}</b><br><small class="muted">${pg.total ? Math.round((x.cumulative / pg.total) * 1000) / 10 : 0}%</small></td><td class="mono">${num(x.pass)}</td><td class="mono">${num(x.reject)}</td><td class="mono">${x.pallets}</td><td class="mono">${x.rows}</td></tr>`).join('');
@@ -421,23 +543,18 @@ function sortTab() {
   const open = !['hold', 'rejected', 'released'].includes(lot.status);
   const startB = CUR.sortBlockers;
   const left = (p) => R.sortableLeft(lot, p, sortRows);
-  const sortForm = isWorker() && open && !startB.length ? `<form class="card" id="fgsf"><h2 style="margin-top:0">⑤ บันทึกการคัด 100% ที่ Q20/1 (FO-VPR-WH-02) · วันที่ ${fmtDate(R.workDate(new Date().toISOString()))}</h2>
-      <p class="muted">บันทึก 1 รอบต่อพาเลทที่คัดเสร็จหรือหยุดคัด (คัดบางส่วนได้ พาเลทที่ค้างคัดต่อพรุ่งนี้ได้) · ระบบรวมยอดรายวันและยอดสะสมให้</p>
-      <div class="alert amber">ตรวจ 7 จุด: ${R.SORT_CHECKPOINTS.join(' · ')}</div>
-      <label>พาเลทที่ดึงมาคัด<select name="pallet_id" required><option value="">เลือกพาเลท</option>${pallets.map((p) => {
-        const warn = JSON.parse(p.findings || '[]').length ? ' ⚠ พบตำหนิตอนสุ่ม' : '';
-        return `<option value="${p.id}" ${left(p) <= 0 ? 'disabled' : ''}>พาเลท ${p.pallet_no} · เหลือ ${num(left(p))} ซอง${warn}</option>`; }).join('')}</select></label>
-      <div class="fg-sec"><h3>ของคัดออก (รหัส × จำนวน)</h3><div class="row"><select id="fgrc">${R.DEFECTS.map((d) => `<option value="${d.code}">${d.code} ${esc(d.name)}</option>`).join('')}</select>
-        <button type="button" class="fg-btn" id="fgrcadd">+ เพิ่มรหัส</button></div><div id="fgrclist"></div></div>
-      <div class="fg-grid"><label>จำนวนซองที่ผ่าน${stepper('packs_pass', 0, 0)}</label><label>เริ่ม<input type="time" name="started"></label><label>เสร็จ<input type="time" name="finished"></label></div>
-      <div class="muted" style="font-size:12px">พบ C (เชื้อรา สิ่งแปลกปลอม แมลง ซองบวม ผงรั่ว วันที่ผิด ฉลากไม่มี ผิดรายการ) → บันทึกแล้วระบบ Hold ทั้ง Lot ทันที หยุดคัด แจ้ง Head of Technical</div>
-      <button class="fg-btn primary">บันทึกการคัด</button></form>`
+  const rounds = CUR.openRounds || [];
+  const sortForm = open && !startB.length ? `<div class="card"><h2 style="margin-top:0">⑤ คัด 100% ที่ห้องคัด Q20/1 (FO-VPR-WH-02)</h2>
+      ${rounds.length ? `<div class="row">${rounds.map((o) => `<a class="fg-tag warn" href="#/fg/room?id=${o.room_id}">ห้อง ${esc(o.room_code)} · พาเลท ${pallets.find((p) => p.id === o.pallet_id)?.pallet_no} · เริ่ม ${bkkTime(o.started_at)}</a>`).join('')}</div>` : '<div class="muted">ตอนนี้ไม่มีห้องที่คัด Lot นี้</div>'}
+      <p class="muted">เริ่มและจบรอบคัดที่กระดานห้องคัด (1 ห้อง = 1 พาเลทต่อรอบ) ยอดของทุกห้องรวมเข้า Lot นี้อัตโนมัติ</p>
+      ${isWorker() ? '<a class="fg-btn primary" href="#/fg/sort">ไปกระดานห้องคัด</a>' : ''}</div>`
     : startB.length && open ? `<div class="alert amber"><b>ยังเริ่มคัดไม่ได้:</b> ${startB.map(esc).join(' · ')}</div>` : '';
   const ps = CUR.postSort;
+  const palRooms = (pid) => [...new Set(sortRows.filter((r) => r.pallet_id === pid && r.room_code).map((r) => r.room_code))].join(', ');
   const mineSorted = (pid) => sortRows.some((r) => r.pallet_id === pid && r.sorted_by === ME.id);
   const checkForm = isWorker() && open && ps.length ? `<form class="card" id="fgcf"><h2 style="margin-top:0">⑥ QC สุ่มตรวจหลังคัด (1 ตะกร้าต่อตั้ง · 1 พาเลท = 5 ตั้ง)</h2>
       <p class="muted">ผ่านเมื่อ C 0 · Ma 0 · Mi ≤ ${lot.strict_mode ? 1 : 2}${lot.strict_mode ? ' (เข้มงวด: สุ่มทุกตั้ง 1–5)' : ' · สุ่มตั้งที่ 1, 3, 5 ของทุกพาเลท'} · ผู้สุ่มต้องไม่ใช่ผู้คัดพาเลทนั้น · หยิบตะกร้าแบบไม่กำหนดตำแหน่งล่วงหน้า ตรวจทุกชิ้นแบบไม่เปิดซอง</p>
-      <div class="fg-grid"><label>พาเลท<select name="pallet_id" required><option value="">เลือกพาเลท</option>${ps.map((x) => `<option value="${x.pallet_id}" ${mineSorted(x.pallet_id) ? 'disabled' : ''}>พาเลท ${x.pallet_no}${mineSorted(x.pallet_id) ? ' (คุณคัดเอง)' : x.done ? ' ✓ ครบ' : ''}</option>`).join('')}</select></label>
+      <div class="fg-grid"><label>พาเลท<select name="pallet_id" required><option value="">เลือกพาเลท</option>${ps.map((x) => `<option value="${x.pallet_id}" ${mineSorted(x.pallet_id) ? 'disabled' : ''}>พาเลท ${x.pallet_no}${palRooms(x.pallet_id) ? ` · ห้อง ${palRooms(x.pallet_id)}` : ''}${mineSorted(x.pallet_id) ? ' (คุณคัดเอง)' : x.done ? ' ✓ ครบ' : ''}</option>`).join('')}</select></label>
         <label>ตั้งที่${stepper('stack_no', 1, 1)}</label><label>C${stepper('critical', 0)}</label><label>Ma${stepper('major', 0)}</label><label>Mi${stepper('minor', 0)}</label></div>
       <button class="fg-btn primary">บันทึกผลสุ่มหลังคัด</button></form>` : '';
   const stackCell = (x) => `<span class="fg-ck ${x.todo ? (x.last ? 'bad' : '') : 'ok'}" title="${esc(x.todo || 'ผ่าน')}">ตั้ง ${x.stack}: ${x.todo ? esc(x.todo) : 'ผ่าน'}</span>`;
@@ -447,7 +564,7 @@ function sortTab() {
   const dispo = dispoCard();
   const blockers = CUR.releaseBlockers;
   return `${sortForm}
-    <div class="card"><h2 style="margin-top:0">รายการคัด (ทุกวัน · ใหม่สุดอยู่บน)</h2>${tbl([['วันที่คัด', (r) => `${mono(fmtDate(r.work_date || R.workDate(r.created_at)))}${(r.work_date || R.workDate(r.created_at)) === R.workDate(new Date().toISOString()) ? ' <span class="fg-tag ok">วันนี้</span>' : ''}`], ['บันทึกเมื่อ', (r) => fmtDT(r.created_at)], ['พาเลท', (r) => mono(pallets.find((p) => p.id === r.pallet_id)?.pallet_no)],
+    <div class="card"><h2 style="margin-top:0">รายการคัด (ทุกวัน · ใหม่สุดอยู่บน)</h2>${tbl([['วันที่คัด', (r) => `${mono(fmtDate(r.work_date || R.workDate(r.created_at)))}${(r.work_date || R.workDate(r.created_at)) === R.workDate(new Date().toISOString()) ? ' <span class="fg-tag ok">วันนี้</span>' : ''}`], ['บันทึกเมื่อ', (r) => fmtDT(r.created_at)], ['ห้อง', (r) => (r.room_code ? `<b>${esc(r.room_code)}</b>` : '–')], ['พาเลท', (r) => mono(pallets.find((p) => p.id === r.pallet_id)?.pallet_no)],
       ['คัด', (r) => mono(num(r.packs_in))], ['ผ่าน', (r) => mono(num(r.packs_pass))], ['คัดออก', (r) => `${mono(num(r.packs_reject))} ${findingsText(r.reject_codes)}`], ['ผู้คัด', (r) => userName(r.sorted_by)],
       ['เริ่ม–เสร็จ', (r) => mono([r.started, r.finished].filter(Boolean).join('–'))]], [...sortRows].reverse())}</div>
     ${checkForm}
@@ -677,14 +794,15 @@ function printFg(part) {
   const byPallet = pallets.map((p) => ({ p, rows: CUR.sortRows.filter((r) => r.pallet_id === p.id) })).filter((x) => x.rows.length);
   const rowsS = byPallet.map(({ p, rows }, i) => { const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
     const codes = {}; rows.forEach((r) => JSON.parse(r.reject_codes || '[]').forEach((x) => { codes[x.code] = (codes[x.code] || 0) + x.qty; }));
-    return `<tr><td class="c">${i + 1}</td><td class="c">${p.pallet_no}</td><td class="r">${num(sum('packs_in'))}</td><td class="r">${num(sum('packs_pass'))}</td><td class="r">${num(sum('packs_reject'))}</td>
+    const rms = [...new Set(rows.map((r) => r.room_code).filter(Boolean))].join(', ');
+    return `<tr><td class="c">${i + 1}</td><td class="c">${p.pallet_no}${rms ? `<br><span class="small">ห้อง ${esc(rms)}</span>` : ''}</td><td class="r">${num(sum('packs_in'))}</td><td class="r">${num(sum('packs_pass'))}</td><td class="r">${num(sum('packs_reject'))}</td>
       <td class="c">${sum('packs_in') - sum('packs_pass') - sum('packs_reject')}</td><td>${esc(Object.entries(codes).map(([c, n]) => `${c}:${n}`).join(', '))}</td><td class="c">${marks(p.id)}</td><td class="small">${esc(redo(p.id))}</td>
       <td class="small">${esc([...new Set(rows.map((r) => nm(r.sorted_by)))].join(', '))}</td><td class="small">${esc(checkers(p.id))}</td><td class="small">${esc(rows[0].started || '')}</td><td class="small">${esc(rows[rows.length - 1].finished || '')}</td></tr>`; }).join('');
   const dsp = lot.reject_dispo ? JSON.parse(lot.reject_dispo) : null;
   const dSum = dsp ? R.DISPO.reduce((a, [k]) => a + (dsp[k] || 0), 0) : null;
   const focus = [...new Set(pallets.flatMap((p) => JSON.parse(p.findings || '[]').map((f) => f.code)))].join(', ');
   const html = `<table><tr><td class="sec" style="background:#fde2e2">พบ C (เชื้อรา สิ่งแปลกปลอม แมลง ซองบวม ผงรั่ว วันที่ผิด ฉลากไม่มี ผิดรายการ) → หยุดคัด ติด Hold ทั้ง Lot แจ้ง Head of Technical · ตรวจ 7 จุด: ${R.SORT_CHECKPOINTS.join(' · ')}</td></tr></table><br>
-    <table><tr><th>ที่</th><th>เลขที่ใบควบคุมพาเลท</th><th>ดึงงานมา (ชิ้น)</th><th>ผ่าน (ชิ้น)</th><th>คัดออก (ชิ้น)</th><th>ผลต่าง (= 0)</th><th>รหัสตำหนิที่คัดออก</th><th>QC สุ่ม ตั้ง ${lot.strict_mode ? '1–5' : '1/3/5'} (✓/✗)</th><th>สุ่มซ้ำ/คัดใหม่ (ตั้งที่)</th><th>ผู้คัด</th><th>QC ผู้สุ่ม*</th><th>เริ่ม</th><th>เสร็จ</th></tr>
+    <table><tr><th>ที่</th><th>เลขที่ใบควบคุมพาเลท / ห้องคัด</th><th>ดึงงานมา (ชิ้น)</th><th>ผ่าน (ชิ้น)</th><th>คัดออก (ชิ้น)</th><th>ผลต่าง (= 0)</th><th>รหัสตำหนิที่คัดออก</th><th>QC สุ่ม ตั้ง ${lot.strict_mode ? '1–5' : '1/3/5'} (✓/✗)</th><th>สุ่มซ้ำ/คัดใหม่ (ตั้งที่)</th><th>ผู้คัด</th><th>QC ผู้สุ่ม*</th><th>เริ่ม</th><th>เสร็จ</th></tr>
     ${rowsS || '<tr><td colspan="13" class="c muted">ยังไม่มีการคัด</td></tr>'}
     <tr><th colspan="2">รวม</th><th>${num(CUR.sortRows.reduce((a, r) => a + r.packs_in, 0))}</th><th>${num(recon.pass)}</th><th>${num(recon.reject)}</th><th>0</th><th colspan="7" class="small">* QC ผู้สุ่มต้องไม่ใช่ผู้คัดพาเลทนั้น · เกณฑ์ตะกร้า: C 0 · Ma 0 · Mi ≤ 2 (เข้มงวด ≤ 1, สุ่มทุกตั้ง)</th></tr></table>
     <table style="margin-top:8px"><tr><td class="sec" colspan="6">ปลายทางสินค้าคัดออก (ชิ้น) — ตลาดรอง/บริจาค ได้เฉพาะ Minor ด้านรูปลักษณ์</td></tr>
