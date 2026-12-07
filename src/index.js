@@ -17,8 +17,8 @@ const app = new Hono();
 
 // ---------- roles ----------
 export const ROLES = {
-  TOP: 'ผู้บริหารสูงสุด', HOT: 'Head of Technical (FST Leader)', RA: 'RA Supervisor', NPD: 'NPD',
-  QCH: 'หัวหน้า QC', QC: 'พนักงาน QC', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
+  TOP: 'ผู้บริหารสูงสุด', HOT: 'Head of Technical', RA: 'RA Supervisor', NPD: 'NPD',
+  QCH: 'หัวหน้า QC', QC: 'พนักงานควบคุมคุณภาพ', WH: 'ผู้จัดการคลังสินค้า', PU: 'จัดซื้อ/นำเข้า', HR: 'HR',
   SALES: 'ฝ่ายขาย', MGR: 'หัวหน้าแผนก (แผนกอื่น)', DCC: 'ผู้ควบคุมเอกสาร (DCC)', AUDITOR: 'ผู้ตรวจติดตามภายใน', STAFF: 'พนักงานทั่วไป',
   EXT: 'ผู้ตรวจภายนอก (อ่านอย่างเดียว)',
 };
@@ -26,7 +26,7 @@ const ROLE_DEPT = { TOP: 'ADM', HOT: 'QA', DCC: 'QA', AUDITOR: 'QA', QCH: 'QC', 
 // departments per the Document Master List (sheet Department) + external accounts
 export const DEPTS = {
   HR: 'ฝ่ายทรัพยากรบุคคล (HR)', ADM: 'ฝ่ายธุรการ (ADM)', ACC: 'ฝ่ายบัญชี (ACC)', PUR: 'ฝ่ายจัดซื้อ (PUR)', MK: 'ฝ่ายการตลาด (MK)',
-  WH: 'ฝ่ายคลังสินค้า (WH)', PD: 'ฝ่ายวางแผน (PD)', QC: 'ฝ่ายควบคุมคุณภาพ (QC)', QA: 'ฝ่ายประกันคุณภาพ (QA)', RD: 'ฝ่ายวิจัยและพัฒนาผลิตภัณฑ์ (RD)',
+  WH: 'ฝ่ายคลังสินค้า (WH)', PD: 'ฝ่ายวางแผน (PD)', QC: 'ฝ่ายเทคนิคและคุณภาพ (QC)', QA: 'ฝ่ายเทคนิคและคุณภาพ (QA)', RD: 'ฝ่ายวิจัยและพัฒนาผลิตภัณฑ์ (RD)',
   EXT: 'บุคคลภายนอก',
 };
 const CAN = {
@@ -374,6 +374,40 @@ app.post('/api/master/:kind/import', async (c) => {
     .bind(u.id, `${u.name} (${u.role})`, kind, 'import', 'IMPORT', JSON.stringify({ rows: clean.length, added, updated, same }), b.reason || `นำเข้า${label}`));
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   return c.json({ rows: clean.length, added, updated, same });
+});
+// shelf life learned from real dates: BBD − MFD of every sorting job and container lot, per item code.
+// QA reviews and confirms the value into skus.shelf_life_days (audited); nothing is written automatically.
+app.get('/api/master/shelf-life', async (c) => {
+  const db = c.env.DB;
+  const rows = await all(db, `SELECT 'sort' src, product_code code, product_name name, lot_no, mfd, bbd,
+      CAST(julianday(bbd) - julianday(mfd) AS INTEGER) days FROM fg_sort_jobs WHERE mfd IS NOT NULL AND bbd IS NOT NULL
+    UNION ALL SELECT 'container', product_code, product_name, lot_no, mfd, bbf,
+      CAST(julianday(bbf) - julianday(mfd) AS INTEGER) FROM fg_lots WHERE mfd IS NOT NULL AND bbf IS NOT NULL`);
+  const skus = new Map((await all(db, 'SELECT id, code, name, shelf_life_days FROM skus')).map((s) => [s.code.toUpperCase(), s]));
+  const by = new Map(); let uncoded = 0;
+  for (const r of rows) {
+    if (!r.code || !(r.days > 0)) { if (!r.code && r.days > 0) uncoded++; continue; }
+    const k = r.code.trim().toUpperCase();
+    if (!by.has(k)) by.set(k, { code: r.code.trim(), name: r.name, lots: new Map() });
+    by.get(k).lots.set(`${r.lot_no}|${r.mfd}|${r.bbd}`, { lot_no: r.lot_no, mfd: r.mfd, bbd: r.bbd, days: r.days, src: r.src });
+  }
+  const items = [...by.values()].map((g) => {
+    const lots = [...g.lots.values()]; const days = lots.map((l) => l.days);
+    const freq = {}; days.forEach((d) => (freq[d] = (freq[d] || 0) + 1));
+    const mode = +Object.entries(freq).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+    const s = skus.get(g.code.toUpperCase());
+    return { code: s ? s.code : g.code, name: s ? s.name : g.name, in_master: !!s, shelf_life_days: s ? s.shelf_life_days : null,
+      n: lots.length, mode, min: Math.min(...days), max: Math.max(...days), lots: lots.slice(0, 20) };
+  }).sort((a, b) => a.code.localeCompare(b.code));
+  return c.json({ items, uncoded });
+});
+app.post('/api/master/shelf-life/confirm', async (c) => {
+  need(c, 'master');
+  const b = await c.req.json();
+  const s = await one(c.env.DB, 'SELECT * FROM skus WHERE UPPER(code) = UPPER(?)', String(b.code || '').trim());
+  if (!s) fail(400, 'รหัสนี้ยังไม่อยู่ในทะเบียนสินค้า เพิ่มหรือนำเข้าก่อน');
+  const d = Number(b.days); if (!Number.isInteger(d) || d < 1 || d > 3650) fail(400, 'อายุสินค้า (วัน) ไม่ถูกต้อง');
+  return c.json(await update(c, 'skus', s.id, { shelf_life_days: d }, String(b.reason || '').trim() || 'ยืนยันอายุสินค้าจาก BBD − MFD ของ Lot จริง'));
 });
 app.get('/api/master/:kind', async (c) => {
   const kind = c.req.param('kind'); if (!MASTER[kind]) fail(404, 'ไม่พบ');

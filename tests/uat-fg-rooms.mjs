@@ -188,5 +188,22 @@ t('customer re-import updates 1, same 1', r.j.updated === 1 && r.j.same === 1, r
 r = await call('hot', '/master/customers');
 t('customer in master with default min remaining 50%', r.j.some((x) => x.code === cc && x.name === 'บริษัท ทดสอบ จำกัด (มหาชน)' && x.min_remaining_pct === 50));
 t('unknown master import kind 404', (await call('hot', '/master/suppliers/import', { rows: [{ code: 'A', name: 'b' }] })).s === 404);
+// shelf life learned from BBD − MFD
+const slc = 'TSL' + sfx;
+await call('hot', '/master/skus/import', { rows: [{ code: slc, name: 'ทดสอบอายุสินค้า' }] });
+for (const [i, m, bb] of [[1, '2026-01-01', '2026-12-31'], [2, '2026-02-01', '2027-02-01'], [3, '2026-03-01', '2027-02-28']]) {
+  const rj = await call('ra', '/fg/jobs', { product_name: 'ทดสอบอายุสินค้า', product_code: slc.toLowerCase(), lot_no: `SL${i}` + sfx, mfd: m, bbd: bb });
+  if (rj.s !== 200) console.log('job', rj.j);
+}
+r = await call('ra', '/master/shelf-life');
+const sli = r.j.items.find((x) => x.code === slc);
+t('shelf life summary per code (3 lots, mode 364, range 364–365)', sli && sli.n === 3 && sli.mode === 364 && sli.min === 364 && sli.max === 365 && sli.in_master, sli);
+t('QC cannot confirm shelf life', (await call('ra', '/master/shelf-life/confirm', { code: slc, days: 365 })).s === 403);
+t('confirm refuses bad days', (await call('hot', '/master/shelf-life/confirm', { code: slc, days: 0 })).s === 400);
+t('confirm refuses code not in master', (await call('hot', '/master/shelf-life/confirm', { code: 'NOPE' + sfx, days: 365 })).s === 400);
+r = await call('hot', '/master/shelf-life/confirm', { code: slc, days: 366 });
+t('HoT confirms shelf life into the item master', r.s === 200, r.j);
+r = await call('hot', '/master/skus');
+t('item master shelf_life_days updated', r.j.find((x) => x.code === slc).shelf_life_days === 366);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);

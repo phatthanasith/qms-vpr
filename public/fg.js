@@ -95,7 +95,7 @@ function wireChecks(root, state, after) {
 }
 const fld = (name, label, attrs = '') => `<label>${label}<input name="${name}" ${attrs}></label>`;
 PAGES['#/fg/new'] = async () => {
-  if (!isWorker()) return '<div class="alert red">เฉพาะพนักงาน QC หัวหน้า QC และ Head of Technical</div>';
+  if (!isWorker()) return '<div class="alert red">เฉพาะพนักงานควบคุมคุณภาพ หัวหน้า QC และ Head of Technical</div>';
   Object.assign(NEW, { checks: {}, strict: false, photos: {}, countOk: null });
   const only = (sec) => R.CONTAINER_ONLY_CHECKS.filter((c) => c.sec === sec).map(ckRow).join('');
   return `<div class="fgx"><a href="#/fg" class="muted">← ตู้ทั้งหมด</a><h1>① ตรวจรับตู้ใหม่ (FO-VPR-WH-01 ส่วน ก)</h1>
@@ -297,7 +297,7 @@ function lotHead(back) {
   }
   if (lot.lot_result === 'PC' && !lot.result_signed_by && lot.status !== 'hold') {
     banners.push(`<div class="fg-banner pc"><div>${chip('PC', true)}</div><div><b>ผล PC รอหัวหน้า QC ลงนาม</b><div>${esc(lot.result_reason || '')} · PC จาก Major = คัดเข้มงวด (สุ่มหลังคัดทุกตั้ง) · PC จาก Minor = คัดปกติ เน้นตำหนิที่พบ</div>
-      ${isSigner() ? '<button class="fg-btn primary" id="fgsignpc">ลงนามผล PC</button>' : '<div class="muted">พนักงาน QC ลงนามไม่ได้</div>'}</div></div>`);
+      ${isSigner() ? '<button class="fg-btn primary" id="fgsignpc">ลงนามผล PC</button>' : '<div class="muted">พนักงานควบคุมคุณภาพ ลงนามไม่ได้</div>'}</div></div>`);
   }
   const ev = CUR.ev; const pg = CUR.progress;
   return `${back}
@@ -619,7 +619,7 @@ function printContainerA(cont, lots, users = {}) {
     <tr><td><b>สรุปผลการตรวจตู้</b></td><td>${box(!heldLots.length && !cont.hold_reason)} ผ่าน ลงสินค้าเข้า Q19 และสุ่มรายพาเลท (ส่วน ข) &nbsp; ${box(holdAll)} Hold ทั้งตู้ &nbsp; ${box(heldLots.length && !holdAll)} Hold เฉพาะรายการที่ ${!holdAll && heldLots.length ? heldLots.join(', ') : '……'}</td></tr>
     <tr><td><b>ความเห็น / ปัญหา</b></td><td style="height:36px">${esc([cont.hold_reason, cont.strict_reason, cont.note, ...lots.map((l, i) => { const t = [l.status === 'hold' || l.hold_decision ? l.hold_reason : null, l.container_note !== cont.note ? l.container_note : null].filter(Boolean).join(' · '); return t ? `รายการที่ ${i + 1}: ${t}` : null; })].filter(Boolean).join(' | '))}</td></tr></table>`;
   return printDoc({ formCode: 'FO-VPR-WH-01', formName: WH01, subtitle: 'ส่วน ก – ใบตรวจตู้คอนเทนเนอร์และเอกสารนำเข้า (1 ใบ / 1 ตู้)', ref: 'WI-VPR-WH-01',
-    html, signers: [{ role: 'พนักงาน QC (ผู้ตรวจ)', name: un(cont.created_by), at: cont.created_at }, { role: 'หัวหน้า QC (ทบทวน)' },
+    html, signers: [{ role: 'พนักงานควบคุมคุณภาพ (ผู้ตรวจ)', name: un(cont.created_by), at: cont.created_at }, { role: 'หัวหน้า QC (ทบทวน)' },
       decided ? { role: 'Head of Technical (กรณี Hold)', name: un(decided.hold_decided_by), at: decided.hold_decided_at } : { role: 'Head of Technical (กรณี Hold)' }] });
 }
 function printFg(part) {
@@ -655,7 +655,7 @@ function printFg(part) {
       header: { 'สินค้า / Lot': `${lot.product_name} / ${lot.lot_no}`, 'ตู้ / วันที่': `${lot.container_no} / ${fmtDate(lot.created_at)}`, 'จำนวนลัง': lot.total_cartons,
         'ซอง/ลัง': lot.packs_per_carton, 'ลัง/พาเลท': lot.cartons_per_pallet, 'ขนาด Lot': num(lot.total_cartons * lot.packs_per_carton),
         'พาเลท': pallets.length, 'n ไม่เปิด / เปิด': `${lot.n_unopened} / ${lot.n_opened}`, 'Re ไม่เปิด Ma/Mi · เปิด Ma/Mi': `${ev.re.uMa}/${ev.re.uMi} · ${ev.re.oMa}/${ev.re.oMi}` },
-      html, signers: [{ role: 'พนักงาน QC (ผู้สุ่ม)', name: [...new Set(pallets.map((p) => nm(p.inspected_by)).filter(Boolean))].join(', ') },
+      html, signers: [{ role: 'พนักงานควบคุมคุณภาพ (ผู้สุ่ม)', name: [...new Set(pallets.map((p) => nm(p.inspected_by)).filter(Boolean))].join(', ') },
         { role: 'หัวหน้า QC (ลงนามผล PC)', name: lot.result_signed_by && lot.hold_decision !== 'PC' ? nm(lot.result_signed_by) : '', at: lot.hold_decision !== 'PC' ? lot.result_signed_at : null }, ...holdBy] });
   }
   const ps = new Map(CUR.postSort.map((x) => [x.pallet_id, x]));
@@ -1074,7 +1074,7 @@ function printRound(rowId) {
       'ชื่อสินค้า': `${job.product_name}${job.name_en ? ' / ' + job.name_en : ''}`, 'Item code': job.product_code || '-', 'เลข LOT': job.lot_no, 'MFD / BBD': `${dmy(job.mfd)} / ${dmy(job.bbd)}`, 'เลขที่ใบควบคุมพาเลท': r.pallet_tag,
       'ประเภทงานคัด': job.strict_mode ? '☐ ปกติ  ☑ เข้มงวด' : '☑ ปกติ  ☐ เข้มงวด', 'ตำหนิที่เน้น': job.focus || '-' },
     html, signers: [{ role: 'ผู้คัดแยก / ผู้บันทึก', name: nmj(r.sorted_by), at: r.created_at },
-      { role: 'พนักงาน QC (ผู้สุ่มตรวจ)', name: [...new Set(pc.map((c) => nmj(c.checked_by)))].join(', '), at: pc.at(-1)?.created_at }] });
+      { role: 'พนักงานควบคุมคุณภาพ (ผู้สุ่มตรวจ)', name: [...new Set(pc.map((c) => nmj(c.checked_by)))].join(', '), at: pc.at(-1)?.created_at }] });
 }
 // daily summary of one product/Lot: rounds of that day, defects by checkpoint and code, defect photos (≥ 2 when anything was rejected)
 async function printDay(date) {
