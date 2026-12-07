@@ -1,4 +1,5 @@
-// API acceptance test: sorting rooms board (V1–V8). Run against `npx wrangler dev` (after tests/uat-fg.mjs or on a fresh state).
+// API acceptance test: 100% sorting as its own process — sorting jobs typed by the sorting team, rooms V1–V8, rounds per pallet,
+// post-sort baskets, Hold on Critical, reject destinations, reconciliation, release. Run against `npx wrangler dev` on any state.
 const B = process.env.B || 'http://localhost:8787/api';
 const jar = {};
 async function call(who, path, body, method) {
@@ -12,70 +13,126 @@ const PW = 'Passw0rd!x';
 if ((await call('x', '/setup-status')).j.needsSetup) await call('hot', '/setup', { username: 'hot', name: 'HoT', password: PW });
 await call('hot', '/login', { username: 'hot', password: PW });
 const sfx = Date.now() % 100000;
-for (const [u, role] of [['ra', 'QC'], ['rb', 'QC'], ['rh', 'QCH']]) {
-  await call('hot', '/users', { username: u + sfx, name: u.toUpperCase(), dept: 'QC', role, password: PW });
+for (const [u, role] of [['ra', 'QC'], ['rb', 'QC'], ['rh', 'QCH'], ['rw', 'WH']]) {
+  await call('hot', '/users', { username: u + sfx, name: u.toUpperCase(), dept: role === 'WH' ? 'WH' : 'QC', role, password: PW });
   await call(u, '/login', { username: u + sfx, password: PW });
 }
-const okC = { seal: true, tamper: true, clean: true, dry: true, odor: true, pest: true, chem: true, docs: true };
-const okI = { permit: true, label: true, fda: true, allergen: true, coa: 'na' };
-const cont = (await call('ra', '/fg/containers', { container_no: `rmsu${sfx}`, seal_no: 'S1', supplier: 'X', received_on: '2026-12-07', checks: okC,
-  info: { photos: { front: true, seal: true }, count_ok: true } })).j.container;
-const mk = async (lot) => {
-  const r = (await call('ra', `/fg/containers/${cont.id}/lots`, { product_name: 'P-' + lot, lot_no: lot + sfx, bbf: '2027-10-30', shelf_ok: true, checks: okI,
-    packs_per_carton: 10, total_cartons: 20, cartons_per_pallet: 10 })).j;
-  for (const p of r.pallets) await call('ra', `/fg/lots/${r.lot.id}/pallets/${p.id}/inspect`, { findings: [], tasted_ok: p.plan_taste ? true : null });
-  return (await call('ra', `/fg/lots/${r.lot.id}`)).j;
-};
-const A = await mk('RA'), Bl = await mk('RB');
-t('lots ready to sort', A.lot.lot_result === 'P' && !A.sortBlockers.length, A.lot);
 let r = await call('ra', '/fg/rooms');
 const rooms = r.j.rooms; const V = (code) => rooms.find((x) => x.code === code);
 t('8 rooms V1–V8 seeded', ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8'].every((c) => V(c)), rooms.map((x) => x.code));
 const v1 = V('V1').id, v2 = V('V2').id, v3 = V('V3').id;
 for (const id of [v1, v2, v3]) { await call('hot', `/fg/rooms/${id}`, { active: true }, 'PATCH'); await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'reset' }); }
-const [a1, a2] = A.pallets; const [b1] = Bl.pallets;
-t('start A pallet 1 in V1', (await call('ra', `/fg/rooms/${v1}/start`, { lot_id: A.lot.id, pallet_id: a1.id, cleared: true })).s === 200);
-t('room busy: cannot start again', (await call('ra', `/fg/rooms/${v1}/start`, { lot_id: Bl.lot.id, pallet_id: b1.id })).s === 400);
-t('pallet busy: cannot go to another room', /กำลังคัดอยู่ที่ห้อง V1/.test((await call('ra', `/fg/rooms/${v2}/start`, { lot_id: A.lot.id, pallet_id: a1.id })).j.error || ''));
-t('same lot other pallet in V2', (await call('ra', `/fg/rooms/${v2}/start`, { lot_id: A.lot.id, pallet_id: a2.id, cleared: true })).s === 200);
-t('other lot in V3', (await call('rb', `/fg/rooms/${v3}/start`, { lot_id: Bl.lot.id, pallet_id: b1.id, cleared: true })).s === 200);
-t('direct sort row refused for pallet in a room', (await call('ra', `/fg/lots/${A.lot.id}/sort-rows`, { pallet_id: a1.id, packs_pass: 5 })).s === 400);
+
+// job typed at the room (no receiving lot needed)
+const lotA = 'LA' + sfx, lotB = 'LB' + sfx;
+t('start needs product + Lot', (await call('ra', `/fg/rooms/${v1}/start`, { pallet_tag: 'P1', cleared: true })).s === 400);
+t('start needs pallet tag', (await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, cleared: true })).s === 400);
+t('warehouse role cannot start', (await call('rw', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', lot_no: lotA, pallet_tag: 'P1', cleared: true })).s === 403);
+r = await call('ra', '/fg/jobs?filter=open');
+t('refused start created no job', !r.j.jobs.some((j) => j.lot_no === lotA.toUpperCase()), r.j.jobs.length);
+r = await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'Choco Pie', product_code: 'CP01', lot_no: lotA.toLowerCase(), pallet_tag: 'p1', cleared: true });
+t('start V1 with typed product/Lot creates the job', r.s === 200 && r.j.job_id, r.j);
+const jA = r.j.job_id;
+r = await call('ra', `/fg/jobs/${jA}`);
+t('job stores Lot upper-case + tag upper-case', r.j.job.lot_no === lotA.toUpperCase() && r.j.openRounds[0]?.pallet_tag === 'P1', r.j.job);
+t('room busy: cannot start again', (await call('ra', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P2' })).s === 400);
+t('pallet busy: cannot go to another room', /กำลังคัดอยู่ที่ห้อง V1/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P1', cleared: true })).j.error || ''));
+r = await call('ra', `/fg/rooms/${v2}/start`, { product_name: 'choco pie', lot_no: lotA, pallet_tag: 'P2', cleared: true });
+t('same product+Lot typed again reuses the job (V2)', r.s === 200 && r.j.job_id === jA, r.j);
+r = await call('ra', '/fg/jobs', { product_name: 'Chips', lot_no: lotB, packs_expected: 50, focus: 'm3' });
+const jB = r.j.job.id;
+t('create job from sort menu', r.s === 200 && r.j.job.packs_expected === 50, r.j);
+t('create duplicate open job returns same', (await call('ra', '/fg/jobs', { product_name: 'CHIPS', lot_no: lotB })).j.job.id === jB);
+t('job B in V3', (await call('ra', `/fg/rooms/${v3}/start`, { job_id: jB, pallet_tag: 'B1', cleared: true })).s === 200);
 r = await call('ra', '/fg/rooms');
-t('board shows product, lot and pallet per room', r.j.rooms.find((x) => x.id === v3).round?.lot_no === `RB${sfx}` && r.j.rooms.find((x) => x.id === v1).round?.pallet_no === 1, r.j.rooms.slice(0, 3));
-r = await call('ra', `/fg/lots/${A.lot.id}`);
-t('lot shows open rounds and release is blocked', r.j.openRounds.length === 2 && r.j.releaseBlockers.some((x) => /รอบคัดค้าง/.test(x)), r.j.openRounds);
-// finish V1 partly, then full
-r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 40, reject_codes: [{ code: 'M1', qty: 2 }] });
-t('finish V1 records sort row with room', r.s === 200 && r.j.sortRows.at(-1).room_code === 'V1' && r.j.sortRows.at(-1).packs_in === 42 && r.j.sortRows.at(-1).started, r.j.sortRows);
-t('V1 free after finish', !(await call('ra', '/fg/rooms')).j.rooms.find((x) => x.id === v1).round);
-t('same lot again in V1 needs no clearance', (await call('ra', `/fg/rooms/${v1}/start`, { lot_id: A.lot.id, pallet_id: a1.id })).s === 200);
-const left = r.j.progress.pallets.find((p) => p.pallet_id === a1.id).left;
-r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: left + 1 });
-t('cannot record more than left in the pallet', r.s === 400, r.j);
-r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: left });
-t('pallet 1 fully sorted over 2 rounds', r.j.progress.pallets.find((p) => p.pallet_id === a1.id).state === 'done', r.j.progress);
-// line clearance when V1 switches to lot B
-await call('rb', `/fg/rooms/${v3}/finish`, { packs_pass: 10 });
-const b2 = Bl.pallets[1];
-r = await call('ra', `/fg/rooms/${v1}/start`, { lot_id: Bl.lot.id, pallet_id: b2.id });
-t('product/lot change needs line clearance', r.s === 400 && /เคลียร์ห้อง/.test(r.j.error), r.j);
-r = await call('ra', `/fg/rooms/${v1}/start`, { lot_id: Bl.lot.id, pallet_id: b2.id, cleared: true });
-t('start after clearance tick', r.s === 200, r.j);
-r = await call('ra', `/fg/lots/${Bl.lot.id}`);
-t('clearance is in the lot audit trail', r.j.history.some((h) => h.action === 'เริ่มรอบคัด' && /เคลียร์ห้องแล้ว/.test(h.new_json)), r.j.history.map((h) => h.action));
+t('board shows 3 busy rooms with product/Lot', ['V1', 'V2', 'V3'].every((c) => r.j.rooms.find((x) => x.code === c).round) && r.j.rooms.find((x) => x.code === 'V3').round.lot_no === lotB.toUpperCase(), r.j.rooms.slice(0, 3));
+t('HoT cannot close a busy room', (await call('hot', `/fg/rooms/${v1}`, { active: false }, 'PATCH')).s === 400);
+
+// finish rounds
+t('finish: bad defect code', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 10, reject_codes: [{ code: 'ZZ', qty: 1 }] })).s === 400);
+t('finish: nothing sorted', (await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 0 })).s === 400);
+r = await call('ra', `/fg/rooms/${v1}/finish`, { packs_pass: 60, reject_codes: [{ code: 'm3', qty: 2 }], note: 'partial' });
+t('finish V1 partial: row with room + pallet', r.s === 200 && r.j.rows[0].room_code === 'V1' && r.j.rows[0].packs_in === 62 && r.j.rows[0].pallet_tag === 'P1', r.j.rows);
+t('pallet P1 not in a room any more', !r.j.pallets.find((p) => p.tag === 'P1').in_room, r.j.pallets);
+r = await call('rb', `/fg/rooms/${v1}/start`, { job_id: jA, pallet_tag: 'P1' });
+t('continue P1 in V1 (same job, no clearance needed)', r.s === 200, r.j);
+r = await call('rb', `/fg/rooms/${v1}/finish`, { packs_pass: 38 });
+t('P1 totals over 2 rounds', r.j.pallets.find((p) => p.tag === 'P1').packs_in === 100 && r.j.pallets.find((p) => p.tag === 'P1').rounds === 2, r.j.pallets);
+r = await call('ra', `/fg/rooms/${v2}/finish`, { packs_pass: 100 });
+t('daily summary accumulates', r.j.daily.length === 1 && r.j.daily[0].packs_in === 200 && r.j.daily[0].cumulative === 200 && r.j.daily[0].rooms.join() === 'V1,V2', r.j.daily);
+t('line clearance needed when V1 switches to job B', /เคลียร์ห้อง/.test((await call('ra', `/fg/rooms/${v1}/start`, { job_id: jB, pallet_tag: 'B2' })).j.error || ''));
+t('line clearance needed when a new product is typed', /เคลียร์ห้อง/.test((await call('ra', `/fg/rooms/${v1}/start`, { product_name: 'New', lot_no: 'N' + sfx, pallet_tag: 'X' })).j.error || ''));
+r = await call('ra', '/fg/jobs?filter=all');
+t('refused new product created no job', !r.j.jobs.some((j) => j.lot_no === ('N' + sfx).toUpperCase()));
+r = await call('ra', `/fg/rooms/${v1}/start`, { job_id: jB, pallet_tag: 'B2', cleared: true });
+t('start with clearance tick', r.s === 200);
+r = await call('ra', `/fg/jobs/${jB}`);
+t('audit logs line clearance', r.j.history.some((h) => h.action === 'เริ่มรอบคัด' && /เคลียร์ห้องแล้ว/.test(h.new_json || '')), r.j.history.map((h) => h.new_json));
+t('cancel needs reason', (await call('ra', `/fg/rooms/${v1}/cancel`, {})).s === 400);
 t('cancel round', (await call('ra', `/fg/rooms/${v1}/cancel`, { reason: 'ดึงพาเลทผิด' })).s === 200);
-// critical in a room holds the lot; other room of same lot must cancel
-r = await call('ra', `/fg/rooms/${v2}/finish`, { packs_pass: 10, reject_codes: [{ code: 'C3', qty: 1 }] });
-t('critical found in room holds the lot', r.j.lot.status === 'hold' && /ห้อง V2/.test(r.j.lot.hold_reason), r.j.lot);
-t('cannot start a held lot', (await call('ra', `/fg/rooms/${v2}/start`, { lot_id: A.lot.id, pallet_id: a2.id })).s === 400);
-// report + admin
+
+// release blockers + post-sort for job A
+r = await call('ra', `/fg/jobs/${jA}`);
+t('blocked: no expected qty, post-sort missing', r.j.releaseBlockers.some((b) => /ยอดรับเข้าคัด/.test(b)) && r.j.releaseBlockers.some((b) => /ตั้งที่ 1/.test(b)), r.j.releaseBlockers);
+t('release refused while blocked', (await call('rh', `/fg/jobs/${jA}/release`, { password: PW })).s === 400);
+t('sampler who sorted P2 refused', (await call('ra', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: 1, critical: 0, major: 0, minor: 0 })).s === 403);
+t('check on unknown pallet refused', (await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P9', stack_no: 1, critical: 0, major: 0, minor: 0 })).s === 400);
+for (const s of [1, 3, 5]) await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: s, critical: 0, major: 0, minor: s === 3 ? 3 : 0 });
+r = await call('rb', `/fg/jobs/${jA}`);
+const p2 = r.j.postSort.find((x) => x.pallet_id === 'P2');
+t('stack 3 fail → re-sample todo', /สุ่มซ้ำ/.test(p2.stacks.find((x) => x.stack === 3).todo || ''), p2);
+await call('rb', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P2', stack_no: 3, critical: 0, major: 0, minor: 1 });
+// P1 sorted by ra and rb → hot (not a sorter of P1) samples
+for (const s of [1, 3, 5]) await call('rh', `/fg/jobs/${jA}/checks`, { pallet_tag: 'P1', stack_no: s, critical: 0, major: 0, minor: 0 });
+r = await call('rh', `/fg/jobs/${jA}`);
+t('post-sort done for both pallets', r.j.postSort.every((x) => x.done), r.j.postSort);
+t('expected qty update', (await call('ra', `/fg/jobs/${jA}`, { packs_expected: 205 }, 'PATCH')).s === 200);
+r = await call('ra', `/fg/jobs/${jA}`);
+t('recon diff 5 blocks release', r.j.recon.diff === 5 && r.j.releaseBlockers.some((b) => /ผลต่าง/.test(b)), r.j.recon);
+await call('ra', `/fg/jobs/${jA}`, { packs_expected: 200 }, 'PATCH');
+r = await call('ra', `/fg/jobs/${jA}`);
+t('rejects need approved destination', r.j.recon.diff === 0 && r.j.releaseBlockers.length === 1 && /ปลายทาง/.test(r.j.releaseBlockers[0]), r.j.releaseBlockers);
+t('QC cannot record destination', (await call('ra', `/fg/jobs/${jA}/disposition`, { destroy: 2 })).s === 403);
+t('destination sum must match', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 1 })).s === 400);
+t('destination recorded', (await call('rh', `/fg/jobs/${jA}/disposition`, { destroy: 0, secondary: 2, recipient: 'ร้านมือสอง' })).s === 200);
+t('QCH cannot approve destination', (await call('rh', `/fg/jobs/${jA}/disposition/approve`, { password: PW })).s === 403);
+t('HoT approves destination (e-sign)', (await call('hot', `/fg/jobs/${jA}/disposition/approve`, { password: PW })).s === 200);
+t('QC cannot release', (await call('ra', `/fg/jobs/${jA}/release`, { password: PW })).s === 403);
+t('wrong password refused', (await call('rh', `/fg/jobs/${jA}/release`, { password: 'nope' })).s >= 400);
+r = await call('rh', `/fg/jobs/${jA}/release`, { password: PW });
+t('QCH releases job A', r.s === 200 && r.j.job.status === 'released', r.j);
+t('released job cannot start new round', (await call('ra', `/fg/rooms/${v2}/start`, { job_id: jA, pallet_tag: 'P3' })).s === 400);
+t('typing released product/Lot again opens a new job', (await call('ra', '/fg/jobs', { product_name: 'Choco Pie', lot_no: lotA })).j.job.id !== jA);
+
+// Critical → Hold → HoT decides PC (strict)
+r = await call('ra', `/fg/rooms/${v3}/finish`, { packs_pass: 40, reject_codes: [{ code: 'C2', qty: 1 }] });
+t('C found in round → job Hold', r.s === 200 && r.j.job.status === 'hold' && /C2/.test(r.j.job.hold_reason), r.j.job);
+t('held job cannot start rounds', /Hold/.test((await call('ra', `/fg/rooms/${v2}/start`, { job_id: jB, pallet_tag: 'B3', cleared: true })).j.error || ''));
+r = await call('ra', '/fg/jobs?filter=hold');
+t('hold filter lists job B', r.j.jobs.some((j) => j.id === jB));
+t('QCH cannot decide Hold', (await call('rh', `/fg/jobs/${jB}/hold-decision`, { decision: 'PC', note: 'x', password: PW })).s === 403);
+t('decision needs a note', (await call('hot', `/fg/jobs/${jB}/hold-decision`, { decision: 'PC', password: PW })).s === 400);
+r = await call('hot', `/fg/jobs/${jB}/hold-decision`, { decision: 'PC', note: 'แยกซองที่พบ คัดเข้มงวดต่อ', password: PW });
+t('HoT PC → open + strict', r.j.job.status === 'open' && r.j.job.strict_mode === 1, r.j.job);
+t('cannot switch strict off after PC', (await call('ra', `/fg/jobs/${jB}`, { strict_mode: false }, 'PATCH')).s === 400);
+r = await call('rb', `/fg/jobs/${jB}`);
+t('strict needs stacks 1–5', r.j.postSort[0].stacks.length === 5, r.j.postSort);
+r = await call('rb', `/fg/jobs/${jB}/checks`, { pallet_tag: 'B1', stack_no: 2, critical: 1, major: 0, minor: 0 });
+t('C in post-sort basket → Hold again', r.j.job.status === 'hold', r.j.job);
+r = await call('hot', `/fg/jobs/${jB}/hold-decision`, { decision: 'R', note: 'ปฏิเสธทั้ง Lot', password: PW });
+t('HoT R → rejected', r.j.job.status === 'rejected', r.j.job);
+
+// report + concurrency guard
 r = await call('ra', '/fg/rooms');
-t('today per room totals', r.j.rooms.find((x) => x.id === v1).today?.packs_in >= 90 && r.j.report.some((x) => x.room === 'V3'), r.j.report);
-t('QC cannot add rooms', (await call('ra', '/fg/rooms', { code: 'V9' })).s === 403);
-t('HoT adds a room', (await call('hot', '/fg/rooms', { code: `X${sfx % 10000}` })).s === 200);
-{ const x = (await call('hot', '/fg/rooms')).j.rooms.find((r) => r.code === `X${sfx % 10000}`); if (x) await call('hot', `/fg/rooms/${x.id}`, { active: false }, 'PATCH'); }
-t('HoT disables a room', (await call('hot', `/fg/rooms/${v3}`, { active: false }, 'PATCH')).s === 200);
-t('disabled room cannot start', (await call('ra', `/fg/rooms/${v3}/start`, { lot_id: Bl.lot.id, pallet_id: Bl.pallets[0].id })).s === 400);
-await call('hot', `/fg/rooms/${v3}`, { active: true }, 'PATCH');
+const today = r.j.today;
+t('room report today has V1/V2/V3', ['V1', 'V2', 'V3'].every((c) => r.j.report.some((x) => x.work_date === today && x.room === c)), r.j.report);
+t('V1 today = 2 rounds 100 packs', r.j.rooms.find((x) => x.code === 'V1').today?.rounds >= 2, r.j.rooms[0].today);
+r = await call('ra', '/fg/jobs', { product_name: 'Race', lot_no: 'R' + sfx });
+const jR = r.j.job.id;
+const [x1, x2] = await Promise.all([call('ra', `/fg/rooms/${v1}/start`, { job_id: jR, pallet_tag: 'R1', cleared: true }), call('rb', `/fg/rooms/${v2}/start`, { job_id: jR, pallet_tag: 'R1', cleared: true })]);
+t('same pallet into two rooms at once: only one wins', [x1.s, x2.s].filter((s) => s === 200).length === 1, [x1, x2]);
+for (const id of [v1, v2]) await call('ra', `/fg/rooms/${id}/cancel`, { reason: 'test end' });
+t('HoT adds room V9', [200, 400].includes((await call('hot', '/fg/rooms', { code: 'V9' })).s));
+t('QC cannot add room', (await call('ra', '/fg/rooms', { code: 'V10' })).s === 403);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);

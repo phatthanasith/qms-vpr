@@ -75,21 +75,6 @@ export const FG_V7 = [
   "UPDATE fg_sort_rows SET work_date = date(created_at, '+7 hours') WHERE work_date IS NULL",
 ];
 
-// v8: sorting rooms (V1–V8) — 1 room sorts 1 pallet per round; a lot can be sorted in several rooms at once
-export const FG_V8 = [
-  `CREATE TABLE IF NOT EXISTS fg_rooms (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name TEXT,
-    active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
-  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `INSERT OR IGNORE INTO fg_rooms (code, name, sort_order) VALUES ('V${n}', 'ห้องคัด V${n}', ${n})`),
-  `CREATE TABLE IF NOT EXISTS fg_room_rounds (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL REFERENCES fg_rooms(id),
-    lot_id INTEGER NOT NULL REFERENCES fg_lots(id), pallet_id INTEGER NOT NULL REFERENCES fg_pallets(id), status TEXT NOT NULL DEFAULT 'open',
-    cleared INTEGER NOT NULL DEFAULT 0, started_by INTEGER, started_at TEXT NOT NULL DEFAULT (datetime('now')), ended_by INTEGER, ended_at TEXT,
-    sort_row_id INTEGER, note TEXT)`,
-  "CREATE UNIQUE INDEX IF NOT EXISTS ux_fg_round_room_open ON fg_room_rounds(room_id) WHERE status = 'open'",
-  "CREATE UNIQUE INDEX IF NOT EXISTS ux_fg_round_pallet_open ON fg_room_rounds(pallet_id) WHERE status = 'open'",
-  'CREATE INDEX IF NOT EXISTS idx_fg_round_lot ON fg_room_rounds(lot_id)',
-  'ALTER TABLE fg_sort_rows ADD COLUMN room_id INTEGER REFERENCES fg_rooms(id)',
-];
-
 export function registerFg(app, h) {
   const { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo } = h;
   CAN.fg_work = ['QC', 'QCH', 'HOT'];
@@ -103,11 +88,9 @@ export function registerFg(app, h) {
     const lot = await one(db, 'SELECT * FROM fg_lots WHERE id = ?', id);
     if (!lot) fail(404, 'ไม่พบ Lot');
     const pallets = await all(db, 'SELECT * FROM fg_pallets WHERE lot_id = ? ORDER BY pallet_no', id);
-    const sortRows = await all(db, 'SELECT r.*, m.code room_code FROM fg_sort_rows r LEFT JOIN fg_rooms m ON m.id = r.room_id WHERE r.lot_id = ? ORDER BY r.id', id);
+    const sortRows = await all(db, 'SELECT * FROM fg_sort_rows WHERE lot_id = ? ORDER BY id', id);
     const checks = await all(db, 'SELECT * FROM fg_sort_checks WHERE lot_id = ? ORDER BY id', id);
-    const openRounds = await all(db, `SELECT o.id, o.room_id, o.pallet_id, o.started_at, o.started_by, m.code room_code FROM fg_room_rounds o
-      JOIN fg_rooms m ON m.id = o.room_id WHERE o.lot_id = ? AND o.status = 'open' ORDER BY m.sort_order`, id);
-    return { lot, pallets, sortRows, checks, openRounds };
+    return { lot, pallets, sortRows, checks };
   }
   const auditStmt = (c, lotId, action, detail, reason) => {
     const u = c.get('user');
@@ -138,8 +121,7 @@ export function registerFg(app, h) {
     return {
       ...d, ev, recon: R.reconcile(d.lot, d.pallets, d.sortRows),
       sortBlockers: R.sortStartBlockers(d.lot, d.pallets),
-      releaseBlockers: [...R.releaseBlockers(d.lot, d.pallets, d.sortRows, d.checks),
-        ...(d.openRounds?.length ? [`ยังมีรอบคัดค้างที่ห้อง ${d.openRounds.map((o) => o.room_code).join(', ')}`] : [])],
+      releaseBlockers: R.releaseBlockers(d.lot, d.pallets, d.sortRows, d.checks),
       postSort: R.postSortStatus(d.lot, d.pallets, d.sortRows, d.checks),
       rejectsByCode: R.rejectsByCode(d.sortRows),
       progress: R.sortProgress(d.lot, d.pallets, d.sortRows),
@@ -377,9 +359,9 @@ export function registerFg(app, h) {
   });
 
   // ---------- steps 5-6: 100% sorting and post-sort checks ----------
-  // one sorting record (a round of one pallet), shared by the lot form and the room board
-  function sortRowStmts(c, d, b, roomId = null) {
-    const db = c.env.DB;
+  app.post('/api/fg/lots/:id/sort-rows', async (c) => {
+    need(c, 'fg_work');
+    const b = await json(c); const db = c.env.DB; const d = await load(db, intOr(c.req.param('id')));
     const blockers = R.sortStartBlockers(d.lot, d.pallets);
     if (blockers.length) fail(400, 'ยังเริ่มคัดไม่ได้: ' + blockers.join(' · '));
     const pallet = d.pallets.find((p) => p.id === intOr(b.pallet_id));
@@ -397,115 +379,16 @@ export function registerFg(app, h) {
     if (packsIn > left) fail(400, `พาเลท ${pallet.pallet_no} คัดได้อีก ${left} ซอง (บันทึก ${packsIn} ซอง เกิน)`);
     const u = c.get('user');
     const hhmm = (x) => (/^\d{1,2}[:.]\d{2}$/.test(String(x || '').trim()) ? String(x).trim().replace('.', ':') : null);
-    const stmts = [db.prepare(`INSERT INTO fg_sort_rows (lot_id, pallet_id, packs_in, packs_pass, packs_reject, reject_codes, sorted_by, started, finished, work_date, room_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(d.lot.id, pallet.id, packsIn, pass, reject, JSON.stringify(codes), u.id, hhmm(b.started), hhmm(b.finished), R.workDate(), roomId),
-      auditStmt(c, d.lot.id, 'บันทึกการคัด', { pallet_no: pallet.pallet_no, room: b.room_code || null, packs_in: packsIn, pass, reject, codes })];
+    const stmts = [db.prepare(`INSERT INTO fg_sort_rows (lot_id, pallet_id, packs_in, packs_pass, packs_reject, reject_codes, sorted_by, started, finished, work_date)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).bind(d.lot.id, pallet.id, packsIn, pass, reject, JSON.stringify(codes), u.id, hhmm(b.started), hhmm(b.finished), R.workDate()),
+      auditStmt(c, d.lot.id, 'บันทึกการคัด', { pallet_no: pallet.pallet_no, packs_in: packsIn, pass, reject, codes })];
     const crit = codes.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev));
     if (crit.length) {
-      const hp = holdPatch(`พบ ${crit.map((x) => `${x.code} (${R.DEFECT[x.code].name}) ${x.qty} ซอง`).join(', ')} ระหว่างคัด พาเลท ${pallet.pallet_no}${b.room_code ? ' ห้อง ' + b.room_code : ''} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
+      const hp = holdPatch(`พบ ${crit.map((x) => `${x.code} (${R.DEFECT[x.code].name}) ${x.qty} ซอง`).join(', ')} ระหว่างคัด พาเลท ${pallet.pallet_no} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
       stmts.push(patchStmt(db, 'fg_lots', d.lot.id, hp), auditStmt(c, d.lot.id, 'Hold ทั้ง Lot', hp, hp.hold_reason));
     } else if (d.lot.status === 'receiving') stmts.push(patchStmt(db, 'fg_lots', d.lot.id, { status: 'sorting' }), auditStmt(c, d.lot.id, 'เริ่มคัด 100%', { status: 'sorting' }));
-    return { stmts, pallet };
-  }
-  app.post('/api/fg/lots/:id/sort-rows', async (c) => {
-    need(c, 'fg_work');
-    const b = await json(c); const db = c.env.DB; const d = await load(db, intOr(c.req.param('id')));
-    const pid = intOr(b.pallet_id);
-    if (d.openRounds.some((o) => o.pallet_id === pid)) fail(400, 'พาเลทนี้กำลังคัดอยู่ในห้องคัด ให้จบรอบที่กระดานห้องคัด');
-    const { stmts } = sortRowStmts(c, d, b);
     await commit(c, d.lot, stmts);
     return c.json(view(await load(db, d.lot.id)));
-  });
-
-  // ---------- sorting rooms board (Q20/1 rooms V1–V8) ----------
-  const bkkHHMM = (iso) => new Date(Date.parse(String(iso).replace(' ', 'T') + 'Z') + 7 * 3600000).toISOString().slice(11, 16);
-  async function loadRoom(db, id) {
-    const room = await one(db, 'SELECT * FROM fg_rooms WHERE id = ?', id);
-    if (!room) fail(404, 'ไม่พบห้องคัด');
-    return room;
-  }
-  app.get('/api/fg/rooms', async (c) => {
-    const db = c.env.DB; const today = R.workDate();
-    const rooms = await all(db, 'SELECT * FROM fg_rooms ORDER BY active DESC, sort_order, code');
-    const open = await all(db, `SELECT o.*, l.product_name, l.product_code, l.lot_no, l.container_no, l.status lot_status, l.strict_mode, p.pallet_no, u.name started_name
-      FROM fg_room_rounds o JOIN fg_lots l ON l.id = o.lot_id JOIN fg_pallets p ON p.id = o.pallet_id LEFT JOIN users u ON u.id = o.started_by WHERE o.status = 'open'`);
-    const last = await all(db, `SELECT o.room_id, o.lot_id, l.product_name, l.lot_no, o.ended_at FROM fg_room_rounds o JOIN fg_lots l ON l.id = o.lot_id
-      WHERE o.id IN (SELECT MAX(id) FROM fg_room_rounds WHERE status = 'closed' GROUP BY room_id)`);
-    const day = await all(db, `SELECT room_id, COUNT(*) rounds, SUM(packs_in) packs_in, SUM(packs_pass) pass, SUM(packs_reject) reject
-      FROM fg_sort_rows WHERE work_date = ? AND room_id IS NOT NULL GROUP BY room_id`, today);
-    const report = await all(db, `SELECT r.work_date, m.code room, COUNT(*) rounds, COUNT(DISTINCT r.lot_id) lots, SUM(r.packs_in) packs_in, SUM(r.packs_pass) pass, SUM(r.packs_reject) reject
-      FROM fg_sort_rows r JOIN fg_rooms m ON m.id = r.room_id WHERE r.work_date >= date(?, '-6 days') GROUP BY r.work_date, m.code ORDER BY r.work_date DESC, m.sort_order`, today);
-    return c.json({ today, report, rooms: rooms.map((r) => ({ ...r, round: open.find((o) => o.room_id === r.id) || null,
-      last: last.find((x) => x.room_id === r.id) || null, today: day.find((x) => x.room_id === r.id) || null })) });
-  });
-  app.post('/api/fg/rooms', async (c) => {
-    need(c, 'fg_hold');
-    const b = await json(c); const db = c.env.DB;
-    const code = reqStr(b.code, 'รหัสห้อง').toUpperCase();
-    if (!/^[A-Z0-9-]{1,8}$/.test(code)) fail(400, 'รหัสห้องใช้ตัวอักษรอังกฤษ/ตัวเลข ไม่เกิน 8 ตัว เช่น V9');
-    if (await one(db, 'SELECT id FROM fg_rooms WHERE code = ?', code)) fail(400, `มีห้อง ${code} แล้ว`);
-    const max = await one(db, 'SELECT COALESCE(MAX(sort_order), 0) m FROM fg_rooms');
-    await db.prepare('INSERT INTO fg_rooms (code, name, sort_order) VALUES (?,?,?)').bind(code, b.name || `ห้องคัด ${code}`, max.m + 1).run();
-    return c.json({ ok: true });
-  });
-  app.patch('/api/fg/rooms/:id', async (c) => {
-    need(c, 'fg_hold');
-    const b = await json(c); const db = c.env.DB; const room = await loadRoom(db, intOr(c.req.param('id')));
-    const active = b.active ? 1 : 0;
-    if (!active && await one(db, "SELECT id FROM fg_room_rounds WHERE room_id = ? AND status = 'open'", room.id)) fail(400, `ห้อง ${room.code} กำลังคัดอยู่ ปิดห้องไม่ได้`);
-    await db.prepare('UPDATE fg_rooms SET active = ? WHERE id = ?').bind(active, room.id).run();
-    return c.json({ ok: true });
-  });
-  // start a round: bring one pallet of a lot into a free room
-  app.post('/api/fg/rooms/:id/start', async (c) => {
-    need(c, 'fg_work');
-    const b = await json(c); const db = c.env.DB; const room = await loadRoom(db, intOr(c.req.param('id')));
-    if (!room.active) fail(400, `ห้อง ${room.code} ปิดใช้งานอยู่`);
-    if (await one(db, "SELECT id FROM fg_room_rounds WHERE room_id = ? AND status = 'open'", room.id)) fail(400, `ห้อง ${room.code} กำลังคัดอยู่ จบรอบก่อน`);
-    const d = await load(db, intOr(b.lot_id));
-    const blockers = R.sortStartBlockers(d.lot, d.pallets);
-    if (blockers.length) fail(400, 'ยังเริ่มคัดไม่ได้: ' + blockers.join(' · '));
-    const pallet = d.pallets.find((p) => p.id === intOr(b.pallet_id));
-    if (!pallet) fail(400, 'เลือกพาเลทที่ดึงเข้าห้อง');
-    if (R.sortableLeft(d.lot, pallet, d.sortRows) <= 0) fail(400, `พาเลท ${pallet.pallet_no} คัดครบแล้ว`);
-    const busy = await one(db, "SELECT m.code FROM fg_room_rounds o JOIN fg_rooms m ON m.id = o.room_id WHERE o.pallet_id = ? AND o.status = 'open'", pallet.id);
-    if (busy) fail(400, `พาเลท ${pallet.pallet_no} กำลังคัดอยู่ที่ห้อง ${busy.code}`);
-    const last = await one(db, "SELECT o.lot_id, l.product_name, l.lot_no FROM fg_room_rounds o JOIN fg_lots l ON l.id = o.lot_id WHERE o.room_id = ? AND o.status = 'closed' ORDER BY o.id DESC LIMIT 1", room.id);
-    const change = last && last.lot_id !== d.lot.id;
-    if (change && b.cleared !== true) fail(400, `ห้อง ${room.code} รอบก่อนคัด ${last.product_name} Lot ${last.lot_no} → เคลียร์ห้อง (ไม่มีซอง ฉลาก ลัง ของรอบก่อนค้าง) แล้วติ๊กยืนยันก่อนเริ่ม`);
-    const u = c.get('user');
-    await commit(c, d.lot, [
-      db.prepare('INSERT INTO fg_room_rounds (room_id, lot_id, pallet_id, cleared, started_by) VALUES (?,?,?,?,?)').bind(room.id, d.lot.id, pallet.id, change ? 1 : 0, u.id),
-      auditStmt(c, d.lot.id, 'เริ่มรอบคัด', { room: room.code, pallet_no: pallet.pallet_no, line_clearance: change ? `เคลียร์ห้องแล้ว (รอบก่อน ${last.product_name} Lot ${last.lot_no})` : null }),
-    ]);
-    return c.json({ ok: true });
-  });
-  // finish a round: record what was sorted (all or part of the pallet) and free the room
-  app.post('/api/fg/rooms/:id/finish', async (c) => {
-    need(c, 'fg_work');
-    const b = await json(c); const db = c.env.DB; const room = await loadRoom(db, intOr(c.req.param('id')));
-    const round = await one(db, "SELECT * FROM fg_room_rounds WHERE room_id = ? AND status = 'open'", room.id);
-    if (!round) fail(400, `ห้อง ${room.code} ไม่มีรอบที่กำลังคัด`);
-    const d = await load(db, round.lot_id); const u = c.get('user');
-    const { stmts } = sortRowStmts(c, d, { ...b, pallet_id: round.pallet_id, started: b.started || bkkHHMM(round.started_at), room_code: room.code }, room.id);
-    stmts.push(db.prepare(`UPDATE fg_room_rounds SET status = 'closed', ended_by = ?, ended_at = datetime('now'), note = ?,
-      sort_row_id = (SELECT MAX(id) FROM fg_sort_rows WHERE lot_id = ? AND pallet_id = ?) WHERE id = ? AND status = 'open'`).bind(u.id, b.note || null, round.lot_id, round.pallet_id, round.id));
-    await commit(c, d.lot, stmts);
-    return c.json(view(await load(db, d.lot.id)));
-  });
-  // cancel a round with nothing sorted (wrong pallet, or the lot went on Hold)
-  app.post('/api/fg/rooms/:id/cancel', async (c) => {
-    need(c, 'fg_work');
-    const b = await json(c); const db = c.env.DB; const room = await loadRoom(db, intOr(c.req.param('id')));
-    const round = await one(db, "SELECT * FROM fg_room_rounds WHERE room_id = ? AND status = 'open'", room.id);
-    if (!round) fail(400, `ห้อง ${room.code} ไม่มีรอบที่กำลังคัด`);
-    const d = await load(db, round.lot_id); const u = c.get('user');
-    const pallet = d.pallets.find((p) => p.id === round.pallet_id);
-    await commit(c, d.lot, [
-      db.prepare("UPDATE fg_room_rounds SET status = 'cancelled', ended_by = ?, ended_at = datetime('now'), note = ? WHERE id = ?").bind(u.id, b.reason || null, round.id),
-      auditStmt(c, d.lot.id, 'ยกเลิกรอบคัด', { room: room.code, pallet_no: pallet?.pallet_no }, b.reason || null),
-    ]);
-    return c.json({ ok: true });
   });
   app.put('/api/fg/lots/:id/stacks', async (c) => {
     need(c, 'fg_work');
@@ -569,7 +452,6 @@ export function registerFg(app, h) {
     need(c, 'fg_sign');
     const b = await json(c); const db = c.env.DB; const d = await load(db, intOr(c.req.param('id')));
     const blockers = R.releaseBlockers(d.lot, d.pallets, d.sortRows, d.checks);
-    if (d.openRounds.length) blockers.push(`ยังมีรอบคัดค้างที่ห้อง ${d.openRounds.map((o) => o.room_code).join(', ')}`);
     if (blockers.length) fail(400, 'ยังปล่อยไม่ได้: ' + blockers.join(' · '));
     await esign(c, b, `ลงนามปล่อย Lot ${d.lot.lot_no} เข้า Q20`);
     const u = c.get('user'); const rec = R.reconcile(d.lot, d.pallets, d.sortRows);

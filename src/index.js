@@ -7,7 +7,8 @@ import SEED_DEMO from './seed/demo_master.js';
 import SCHEMA from './seed/schema.js';
 import PHASE2 from './seed/phase2.js';
 import { registerPhase2 } from './phase2.js';
-import { registerFg, FG_MIGRATION, FG_V5, FG_V7, FG_V8 } from './fg.js';
+import { registerFg, FG_MIGRATION, FG_V5, FG_V7 } from './fg.js';
+import { registerFgSort, FG_V8 } from './fgsort.js';
 import { migrateV4, applyMasterList } from './docmap.js';
 import { migrateV5 } from './rev00.js';
 import { registerDocControl, DC_V6, FILL_DIST } from './doccontrol.js';
@@ -180,12 +181,8 @@ const MIGRATIONS = [
       try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
     }
   } },
-  // v8 = FG sorting rooms V1–V8 (room board: one pallet per room per round, line clearance on product/lot change)
-  { v: 8, apply: async (db) => {
-    for (const sql of FG_V8) {
-      try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
-    }
-  } },
+  // v8 = 100% sorting as its own process: sorting jobs typed by the sorting team (product + Lot), rooms V1–V8, rounds per pallet
+  { v: 8, apply: async (db) => { for (const sql of FG_V8) await db.prepare(sql).run(); } },
 ];
 let schemaReady = false;
 async function migrate(db) {
@@ -873,6 +870,7 @@ app.get('/api/dashboard', async (c) => {
 registerDocControl(app, { CAN, DEPTS, all, one, run, fail, today, nowIso, addDays, addWorkingDays, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr });
 registerPhase2(app, { CAN, ROLES, all, one, run, fail, today, nowIso, addDays, addWorkingDays, daysBetween, setting, nextNo, audit, insert, update, need, esign, intOr, bool, reqStr, openNcr });
 registerFg(app, { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr, nextNo });
+registerFgSort(app, { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr });
 
 app.all('/api/*', (c) => c.json({ error: 'ไม่พบ API' }, 404));
 

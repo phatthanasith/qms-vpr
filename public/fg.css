@@ -146,3 +146,5 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-palopt input { position: absolute; opacity: 0; } .fg-palopt.dis { opacity: .5; cursor: not-allowed; }
 .fg-roomhead .t { font-size: 18px; font-weight: 700; }
 .fg-palopt { position: relative; }
+.fg-stackrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #eef0f4; }
+.fg-stackrow .alert { flex-basis: 100%; margin: 4px 0 0; }
