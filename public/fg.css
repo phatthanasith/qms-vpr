@@ -152,3 +152,7 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-crew label { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 8px; margin: 0; }
 .fg-crew label span { font-size: 14px; line-height: 1.2; }
 .fg-pts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
+.fg-cp { border: 1px solid #e3e6ec; border-radius: 10px; padding: 8px 10px; margin: 8px 0; background: #fff; }
+.fg-cphead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.fg-cphead small { flex-basis: 100%; order: 3; } .fg-cpsum { margin-left: auto; color: #B42B32; font-weight: 600; }
+.fg-cp label { margin: 0 0 6px; } .fg-cp select { flex: 1; min-width: 0; }
