@@ -188,7 +188,8 @@ function addLotForm(cont) {
     <div class="card"><h2>เพิ่มรายการ FG / Lot การผลิต</h2>
       <p class="muted">1 รายการ = 1 สินค้า × 1 Lot การผลิต · สินค้าเดียวกันหลาย Lot ให้เพิ่มทีละ Lot · แต่ละ Lot มีแผนการสุ่ม (ส่วน ข) ผลตัดสิน และการปล่อยของตัวเอง</p>
       <div class="fg-grid">
-      ${fld('product_code', 'รหัสสินค้า (Item code)', 'class="mono" list="fgskucodes" placeholder="พิมพ์รหัส หรือเลือก"')}${fld('product_name', 'รายการสินค้า *', 'required list="fgskunames" placeholder="หรือพิมพ์ชื่อบางส่วน แล้วเลือก"')}${fld('lot_no', 'เลข Lot *', 'required class="mono"')}
+      <label class="fg-sugwrap">รายการสินค้า * <small class="muted">พิมพ์ชื่อ หรือรหัส แล้วเลือก</small><input name="product_name" required autocomplete="off" placeholder="เช่น เค้กโรล หรือ 1IUMB06010"></label>
+      <label class="fg-sugwrap">รหัสสินค้า (Item code)<input name="product_code" class="mono" autocomplete="off" placeholder="เติมให้เมื่อเลือกชื่อ"></label>${fld('lot_no', 'เลข Lot *', 'required class="mono"')}
       <div class="muted" data-skuinfo style="grid-column:1/-1;font-size:13px"></div>${skuLists()}
       ${fld('supplier', 'ผู้ผลิต', `value="${esc(cont.supplier)}"`)}${fld('mfd', 'MFD', 'type="date"')}${fld('bbf', 'BBF', 'type="date"')}
       ${fld('pallet_tags', 'เลขใบควบคุมพาเลท (ตั้งแต่–ถึง)', 'class="mono" placeholder="P001–P040"')}</div>
@@ -707,14 +708,31 @@ const datesLine = (j) => `MFD ${mono(dmy(j.mfd))} · BBD ${mono(dmy(j.bbd))}`;
 // item master picker: type an item code or part of the Thai name; picking fills code + Thai name (English shown)
 let SKUS = null;
 async function loadSkus() { if (!SKUS) SKUS = await api('/fg/skus').catch(() => []); return SKUS; }
-const skuLists = () => `<datalist id="fgskucodes">${(SKUS || []).map((s) => `<option value="${esc(s.code)}">${esc(s.name)}</option>`).join('')}</datalist>
-  <datalist id="fgskunames">${(SKUS || []).map((s) => `<option value="${esc(s.name)}">${esc(s.code)}</option>`).join('')}</datalist>`;
+const skuLists = () => '';
+// search dropdown under an input: matches name / code / English name (works on iOS, unlike datalist)
+function skuSuggest(input, onPick) {
+  const box = document.createElement('div'); box.className = 'fg-sugg'; box.hidden = true;
+  input.insertAdjacentElement('afterend', box);
+  const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
+  const render = () => {
+    const q = norm(input.value);
+    const list = (SKUS || []).filter((s) => !q || norm(s.name).includes(q) || norm(s.code).includes(q) || norm(s.name_en).includes(q)).slice(0, 30);
+    if (!list.length || document.activeElement !== input) { box.hidden = true; return; }
+    box.innerHTML = list.map((s, i) => `<button type="button" data-i="${i}"><b>${esc(s.name)}</b><span class="mono">${esc(s.code)}</span>${s.name_en ? `<small>${esc(s.name_en)}</small>` : ''}</button>`).join('');
+    box.hidden = false;
+    box.querySelectorAll('button').forEach((b) => b.addEventListener('mousedown', (e) => { e.preventDefault(); onPick(list[+b.dataset.i]); box.hidden = true; input.blur(); }));
+  };
+  input.addEventListener('input', render); input.addEventListener('focus', render);
+  input.addEventListener('blur', () => setTimeout(() => (box.hidden = true), 150));
+}
 function wireSkuPicker(root) {
   const code = $('[name="product_code"]', root), name = $('[name="product_name"]', root), info = $('[data-skuinfo]', root);
   if (!code || !name || !SKUS) return;
   const show = () => { const s = SKUS.find((x) => x.code.toUpperCase() === code.value.trim().toUpperCase());
     if (info) info.innerHTML = s ? `<span class="fg-tag ok">ในทะเบียน</span> ${esc(s.name_en || '')}${s.allergens ? ` · สารก่อภูมิแพ้: ${esc(s.allergens)}` : ''}${s.fda_no ? ` · อย. ${esc(s.fda_no)}` : ''}`
       : code.value.trim() ? '<span class="fg-tag warn">ไม่อยู่ในทะเบียนสินค้า</span> แจ้ง QA เพิ่มในข้อมูลหลัก' : ''; };
+  const pick = (s) => { code.value = s.code; name.value = s.name; show(); };
+  skuSuggest(name, pick); skuSuggest(code, pick);
   code.addEventListener('input', () => { const s = SKUS.find((x) => x.code.toUpperCase() === code.value.trim().toUpperCase()); if (s) { code.value = s.code; name.value = s.name; } show(); });
   name.addEventListener('input', () => { const s = SKUS.find((x) => x.name === name.value.trim()); if (s) code.value = s.code; show(); });
   show();
@@ -740,8 +758,8 @@ const jobCard = (j, today) => `<a class="fg-lot" href="#/fg/job?id=${j.id}"><div
   <div class="muted">Lot ${mono(j.lot_no)}${j.mfd ? ' · ' + datesLine(j) : ''} · ${j.pallet_count} พาเลท · คัดแล้ว <b class="mono">${num(j.sorted_packs)}</b>${j.packs_expected ? ` / ${num(j.packs_expected)}` : ''} ซอง · ออก ${num(j.reject_packs)}</div>
   ${j.packs_expected ? pbar(Math.round((j.sorted_packs / j.packs_expected) * 1000) / 10) : ''}</a>`;
 const jobFields = (j = {}) => `<div class="fg-grid">
-    <label>รหัสสินค้า (Item code)<input name="product_code" class="mono" list="fgskucodes" autocomplete="off" placeholder="พิมพ์รหัส เช่น 1IUMB06010" value="${esc(j.product_code || '')}"></label>
-    <label>ชื่อสินค้า *<input name="product_name" required list="fgskunames" autocomplete="off" placeholder="หรือพิมพ์ชื่อบางส่วน แล้วเลือก" value="${esc(j.product_name || '')}"></label>
+    <label class="fg-sugwrap">ชื่อสินค้า * <small class="muted">พิมพ์ชื่อ หรือรหัส แล้วเลือก</small><input name="product_name" required autocomplete="off" placeholder="เช่น เค้กโรล หรือ 1IUMB06010" value="${esc(j.product_name || '')}"></label>
+    <label class="fg-sugwrap">รหัสสินค้า (Item code)<input name="product_code" class="mono" autocomplete="off" placeholder="เติมให้เมื่อเลือกชื่อ" value="${esc(j.product_code || '')}"></label>
     <div class="muted" data-skuinfo style="grid-column:1/-1;font-size:13px"></div>${skuLists()}
     <label>Lot *<input name="lot_no" class="mono" required value="${esc(j.lot_no || '')}"></label>
     <label>ยอดรับเข้าคัด (ซอง) <small class="muted">ใส่ทีหลังได้ ใช้กระทบยอดตอนปล่อย</small><input name="packs_expected" inputmode="numeric" class="mono"></label>

@@ -125,3 +125,5 @@ h2.mod-grp { font-size: 14px; color: var(--muted); font-weight: 600; margin: 20p
 nav.quick { background: #922729; } nav.quick a.active, nav.quick a:hover { background: rgba(255,255,255,.16); }
 .topbar { box-shadow: 0 2px 8px rgba(146,39,41,.25); }
 .login { border-top: 5px solid #B42B32; }
+
+input.qsel { margin-bottom: 4px; }

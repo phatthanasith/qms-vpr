@@ -195,7 +195,7 @@ PAGES['#/receiving'] = async () => {
       <div class="row noprint">${ph('container', sel.id)} <button class="sec" id="prtc">พิมพ์ FO-VPR-WH-01</button><button class="sec" id="closec">ปิด</button></div></div>
       <p class="muted">ซีล ${esc(sel.seal_no)} · ผู้ผลิต ${esc(sel.supplier_name)} · PO ${esc(sel.po_no || '-')} · ตรวจพาเลทแล้ว ${sel.inspected_count}/${sel.pallet_count}</p>
       ${can('receive') ? `<h2>เพิ่มพาเลท (ออกเลขพาเลทอัตโนมัติ)</h2><form class="f" id="palf"><input type="hidden" name="container_id" value="${sel.id}">
-        <label>สินค้า (SKU)<select name="sku_id" required><option value="">— เลือก —</option>${opt(MASTER.skus.filter((s) => s.supplier_id === sel.supplier_id || true), 'id', (s) => `${s.code} ${s.name}`)}</select></label>
+        <label>สินค้า (SKU)<select name="sku_id" required data-q><option value="">— เลือก —</option>${opt(MASTER.skus, 'id', (s) => `${s.name} — ${s.code}`)}</select></label>
         <label>Lot<input name="lot_no" required></label><label>วันผลิต<input type="date" name="mfg_date"></label><label>วันหมดอายุ<input type="date" name="exp_date" required></label>
         <label>จำนวนซองต่อพาเลท<input type="number" name="qty" min="1" required></label><label>จำนวนพาเลท<input type="number" name="count" min="1" max="60" value="1"></label>
         <div><button>เพิ่มพาเลท</button></div></form>` : ''}
@@ -351,7 +351,7 @@ PAGES['#/dispatch'] = async () => {
     ${can('dispatch') ? `<div class="card"><form class="f" id="dof">
       <label class="wide">พาเลท (เรียงตามวันหมดอายุ — FEFO)<select name="pallet_id" required><option value="">— เลือก —</option>${opt(pallets, 'id', (p) => `${p.pallet_no} · ${p.sku_code} Lot ${p.lot_no} · EXP ${fmtDate(p.exp_date)} · คงเหลือ ${p.qty_available}`)}</select></label>
       <label>จำนวน (ซอง)<input type="number" name="qty" min="1" required></label>
-      <label>ลูกค้า<select name="customer_id" required>${opt(MASTER.customers, 'id', (c) => `${c.code} ${c.name}`)}</select></label>
+      <label>ลูกค้า<select name="customer_id" required data-q><option value="">— เลือก —</option>${opt(MASTER.customers, 'id', (c) => `${c.name} — ${c.code}`)}</select></label>
       <label>สาขา/ปลายทาง<input name="branch"></label><label>ทะเบียนรถ<input name="truck_no" required></label><label>เลขซีลรถ<input name="truck_seal"></label>
       <label>ตรวจรถ: สะอาด ไม่มีกลิ่น/ความชื้น/สัตว์พาหะ ไม่ขนร่วมสารเคมี${pf('truck_check_ok')}</label>
       <label class="wide">เหตุผลกรณีไม่จ่ายตาม FEFO (ถ้ามี)<input name="fefo_override_reason"></label>
@@ -454,8 +454,8 @@ PAGES['#/complaints'] = async () => {
   const today = new Date().toISOString().slice(0, 10);
   return `<h1>ข้อร้องเรียนลูกค้า</h1><div class="sub">SOP-VPR-QA-20 · ต้องมี SKU และ Lot · ด้านความปลอดภัย = เร่งด่วน ประเมิน Hold/เรียกคืนภายใน 24 ชม. · ตอบรับ 1 วัน รายงานผล 7 วัน (หรือตามลูกค้า)</div>
     ${can('complaint') ? `<div class="card"><form class="f" id="cmf">
-      <label>ลูกค้า<select name="customer_id" required>${opt(MASTER.customers, 'id', (c) => `${c.code} ${c.name}`)}</select></label>
-      <label>สินค้า (SKU)<select name="sku_id" required><option value="">— เลือก —</option>${opt(MASTER.skus, 'id', (s) => `${s.code} ${s.name}`)}</select></label>
+      <label>ลูกค้า<select name="customer_id" required data-q><option value="">— เลือก —</option>${opt(MASTER.customers, 'id', (c) => `${c.name} — ${c.code}`)}</select></label>
+      <label>สินค้า (SKU)<select name="sku_id" required data-q><option value="">— เลือก —</option>${opt(MASTER.skus, 'id', (s) => `${s.name} — ${s.code}`)}</select></label>
       <label>Lot<input name="lot_no" required></label><label>จำนวน (ซอง)<input type="number" name="qty"></label>
       <label>ประเภท<select name="category"><option value="QUALITY">คุณภาพ</option><option value="SAFETY">ความปลอดภัย (เร่งด่วน)</option></select></label>
       <label>ลักษณะ<select name="complaint_type"><option value="FOREIGN_MATTER">สิ่งแปลกปลอม</option><option value="ALLERGEN">สารก่อภูมิแพ้/ฉลาก</option><option value="MOULD">ขึ้นรา/ชื้น</option><option value="SHELF_LIFE">อายุสินค้า</option><option value="PACKAGING">บรรจุภัณฑ์</option><option value="OTHER">อื่น ๆ</option></select></label>
@@ -590,6 +590,10 @@ PAGES['#/master'] = async () => {
       <p class="muted">คัดลอกคอลัมน์จาก Excel แล้ววางในช่องนี้ (มีแถวหัวตารางหรือไม่ก็ได้) หรือเลือกไฟล์ .csv · ลำดับคอลัมน์: <b>รหัส · ชื่อไทย · ชื่ออังกฤษ</b> · ถ้ามีหัวตาราง ระบบอ่านคอลัมน์ "อายุสินค้า (วัน)", "อย.", "สารก่อภูมิแพ้" ให้ด้วย · รหัสที่มีอยู่แล้วจะอัปเดตชื่อ ไม่สร้างซ้ำ</p>
       <textarea id="skuPaste" rows="6" style="width:100%;font-family:monospace" placeholder="1IUMB06001	ยูมิยูมิ มินิครีมเค้ก 40 กรัม	UmiUmi Mini Cream Cake 40g."></textarea>
       <div class="row"><input type="file" id="skuFile" accept=".csv,.tsv,.txt"><button type="button" id="skuPrev">ตรวจรายการ</button></div><div id="skuOut"></div></details>` : ''}
+    ${can('master') && tab === 'customers' ? `<details class="card"><summary><b>นำเข้าทะเบียนลูกค้าจาก Excel / CSV</b> (Customer code · ชื่อลูกค้า)</summary>
+      <p class="muted">คัดลอก 2 คอลัมน์ <b>Code · New Name</b> จากไฟล์ VPR Customer-Code แล้ววางในช่องนี้ (มีแถวหัวตารางหรือไม่ก็ได้) หรือเลือกไฟล์ .csv · รหัสที่มีอยู่แล้วจะอัปเดตชื่อ ไม่สร้างซ้ำ · ลูกค้าใหม่ใช้เกณฑ์อายุคงเหลือ 50% ตั้งต้น แก้รายลูกค้าได้ภายหลัง</p>
+      <textarea id="skuPaste" rows="6" style="width:100%;font-family:monospace" placeholder="CTTRHR-001	บริษัท เรืองหิรัญการบัญชีและกฎหมาย จำกัด"></textarea>
+      <div class="row"><input type="file" id="skuFile" accept=".csv,.tsv,.txt"><button type="button" id="skuPrev">ตรวจรายการ</button></div><div id="skuOut"></div></details>` : ''}
     ${can('master') ? `<div class="card"><h2 style="margin-top:0">เพิ่มใหม่</h2><form class="f" id="mf">${defs[tab].map((d) => field(d)).join('')}<div><button>เพิ่ม</button></div></form></div>` : ''}
     ${tbl(cols, MASTER[tab])}`;
 };
@@ -601,14 +605,16 @@ PAGES['#/master'].bind = (root) => {
   if (sp) {
     $('#skuFile', root).onchange = async (e) => { const file = e.target.files[0]; if (file) $('#skuPaste', root).value = await file.text(); };
     sp.onclick = () => {
-      const rows = parseSkuTable($('#skuPaste', root).value);
-      if (!rows.length) return toast('ไม่พบรายการ (ต้องมีอย่างน้อย รหัส และชื่อไทย)', true);
-      const have = new Set(MASTER.skus.map((s) => s.code.toUpperCase()));
+      const sku = tab === 'skus';
+      const rows = parseSkuTable($('#skuPaste', root).value).map((r) => (sku ? r : { code: r.code, name: r.name }));
+      if (!rows.length) return toast('ไม่พบรายการ (ต้องมีอย่างน้อย รหัส และชื่อ)', true);
+      const have = new Set(MASTER[tab].map((s) => s.code.toUpperCase()));
       const out = $('#skuOut', root);
       out.innerHTML = `<p>พบ <b>${rows.length}</b> รายการ · ใหม่ ${rows.filter((r) => !have.has(r.code.toUpperCase())).length} · มีอยู่แล้ว (อัปเดต) ${rows.filter((r) => have.has(r.code.toUpperCase())).length}</p>
-        ${tbl([['รหัส', (r) => `<span class="mono">${esc(r.code)}</span>`], ['ชื่อไทย', (r) => esc(r.name)], ['ชื่ออังกฤษ', (r) => esc(r.name_en || '')], ['อายุ (วัน)', (r) => esc(r.shelf_life_days ?? '')]], rows.slice(0, 15))}
+        ${tbl(sku ? [['รหัส', (r) => `<span class="mono">${esc(r.code)}</span>`], ['ชื่อไทย', (r) => esc(r.name)], ['ชื่ออังกฤษ', (r) => esc(r.name_en || '')], ['อายุ (วัน)', (r) => esc(r.shelf_life_days ?? '')]]
+          : [['รหัสลูกค้า', (r) => `<span class="mono">${esc(r.code)}</span>`], ['ชื่อลูกค้า', (r) => esc(r.name)]], rows.slice(0, 15))}
         ${rows.length > 15 ? `<p class="muted">… และอีก ${rows.length - 15} รายการ</p>` : ''}<button type="button" id="skuGo">นำเข้า ${rows.length} รายการ</button>`;
-      $('#skuGo', out).onclick = () => act(() => api('/master/skus/import', { body: { rows } }).then((r) => { toast(`นำเข้าแล้ว: ใหม่ ${r.added} · อัปเดต ${r.updated} · ไม่เปลี่ยน ${r.same}`); return r; }), null);
+      $('#skuGo', out).onclick = () => act(() => api(`/master/${tab}/import`, { body: { rows } }).then((r) => { toast(`นำเข้าแล้ว: ใหม่ ${r.added} · อัปเดต ${r.updated} · ไม่เปลี่ยน ${r.same}`); return r; }), null);
     };
   }
   $$('[data-ed]', root).forEach((b) => (b.onclick = () => {
@@ -619,6 +625,21 @@ PAGES['#/master'].bind = (root) => {
     $('#ef', box).onsubmit = async (e) => { e.preventDefault(); try { await api(`/master/${tab}/${r.id}`, { method: 'PUT', body: formData(e.target) }); closeModal(); toast('บันทึกแล้ว'); route(); } catch (err) { toast(err.message, true); } };
   }));
 };
+// <select data-q>: adds a search box above that filters by name or code and picks the first match
+function searchSelects(root) {
+  $$('select[data-q]', root).forEach((sel) => {
+    if (sel.dataset.qDone) return; sel.dataset.qDone = 1;
+    const q = document.createElement('input'); q.type = 'search'; q.className = 'qsel'; q.placeholder = 'ค้นหาชื่อ หรือรหัส';
+    sel.insertAdjacentElement('beforebegin', q);
+    const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, '');
+    q.addEventListener('input', () => {
+      const t = norm(q.value); let first = null;
+      [...sel.options].forEach((o) => { const hit = !t || (o.value && norm(o.text).includes(t)); o.hidden = !hit; if (hit && o.value && !first) first = o; });
+      if (first) sel.value = first.value; else if (t) sel.value = '';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
+}
 // Excel paste (tab separated) or CSV → [{ code, name, name_en, shelf_life_days, fda_no, allergens }]
 function parseSkuTable(text) {
   const lines = String(text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
@@ -633,7 +654,7 @@ function parseSkuTable(text) {
     head.forEach((h, i) => {
       if (/code|รหัส/.test(h) && cols.code === undefined) cols.code = i;
       else if (/(eng|อังกฤษ)/.test(h)) cols.name_en = i;
-      else if (/(thai|ไทย|^name|ชื่อ)/.test(h) && cols.name === undefined) cols.name = i;
+      else if (/(thai|ไทย|name|ชื่อ)/.test(h) && cols.name === undefined) cols.name = i;
       else if (/shelf|อายุ/.test(h)) cols.shelf_life_days = i;
       else if (/fda|อย/.test(h)) cols.fda_no = i;
       else if (/allergen|ภูมิแพ้/.test(h)) cols.allergens = i;
@@ -724,6 +745,7 @@ async function route() {
     $('#logout').onclick = async (e) => { e.preventDefault(); await api('/logout', { body: {} }); ME = null; render(); };
     $('#menu').onclick = () => $('#side').classList.toggle('open');
     if (page.bind) page.bind($('#page'));
+    searchSelects($('#page'));
   } catch (e) { if (e.status !== 401) { $('#app').innerHTML = shell(`<div class="alert red">${esc(e.message)}</div>`); $('#logout').onclick = async () => { await api('/logout', { body: {} }); ME = null; render(); }; } }
 }
 const render = route;

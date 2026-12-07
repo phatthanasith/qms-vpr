@@ -331,9 +331,11 @@ const MASTER = {
   skus: ['code', 'name', 'name_en', 'supplier_id', 'fda_no', 'fda_expiry', 'shelf_life_days', 'allergens', 'may_contain', 'label_ref', 'max_temp', 'max_rh', 'status'],
 };
 // item master import: rows pasted from Excel / CSV, matched by code (new code = insert, existing = update the given fields)
-const SKU_IMPORT_COLS = ['name', 'name_en', 'shelf_life_days', 'fda_no', 'allergens', 'may_contain'];
-app.post('/api/master/skus/import', async (c) => {
+const IMPORT_COLS = { skus: ['name', 'name_en', 'shelf_life_days', 'fda_no', 'allergens', 'may_contain'], customers: ['name'] };
+app.post('/api/master/:kind/import', async (c) => {
   need(c, 'master');
+  const kind = c.req.param('kind'); if (!IMPORT_COLS[kind]) fail(404, 'ไม่พบ');
+  const label = kind === 'skus' ? 'ทะเบียนสินค้า' : 'ทะเบียนลูกค้า';
   const b = await c.req.json(); const db = c.env.DB; const u = c.get('user');
   const rows = Array.isArray(b.rows) ? b.rows : [];
   if (!rows.length) fail(400, 'ไม่มีรายการที่จะนำเข้า');
@@ -341,34 +343,35 @@ app.post('/api/master/skus/import', async (c) => {
   const seen = new Set(); const clean = [];
   rows.forEach((r, i) => {
     const code = String(r.code || '').trim(); const name = String(r.name || '').trim();
-    if (!code || !name) fail(400, `แถวที่ ${i + 1}: ต้องมีรหัสและชื่อสินค้า`);
+    if (!code || !name) fail(400, `แถวที่ ${i + 1}: ต้องมีรหัสและชื่อ`);
     if (code.length > 40 || !/^[A-Za-z0-9._\-\/]+$/.test(code)) fail(400, `แถวที่ ${i + 1}: รหัส "${code}" ใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข . _ - /`);
     if (seen.has(code.toUpperCase())) fail(400, `แถวที่ ${i + 1}: รหัส ${code} ซ้ำในไฟล์`);
     seen.add(code.toUpperCase());
     const x = { code, name: name.slice(0, 200) };
+    if (kind !== 'skus') { clean.push(x); return; }
     if (r.name_en) x.name_en = String(r.name_en).trim().slice(0, 200);
     if (r.shelf_life_days !== undefined && r.shelf_life_days !== '') { const d = Number(r.shelf_life_days); if (!Number.isInteger(d) || d < 1 || d > 3650) fail(400, `แถวที่ ${i + 1}: อายุสินค้า (วัน) ไม่ถูกต้อง`); x.shelf_life_days = d; }
     for (const k of ['fda_no', 'allergens', 'may_contain']) if (r[k]) x[k] = String(r[k]).trim().slice(0, 200);
     clean.push(x);
   });
-  const existing = new Map((await all(db, 'SELECT * FROM skus')).map((s) => [s.code.toUpperCase(), s]));
+  const existing = new Map((await all(db, `SELECT * FROM ${kind}`)).map((s) => [s.code.toUpperCase(), s]));
   const stmts = []; let added = 0, updated = 0, same = 0;
   for (const x of clean) {
     const e = existing.get(x.code.toUpperCase());
     if (!e) {
       const k = Object.keys(x); added++;
-      stmts.push(db.prepare(`INSERT INTO skus (${k.join(', ')}, created_by) VALUES (${k.map(() => '?').join(', ')}, ?)`).bind(...k.map((q) => x[q]), u.id));
+      stmts.push(db.prepare(`INSERT INTO ${kind} (${k.join(', ')}, created_by) VALUES (${k.map(() => '?').join(', ')}, ?)`).bind(...k.map((q) => x[q]), u.id));
     } else {
-      const ch = SKU_IMPORT_COLS.filter((q) => x[q] !== undefined && String(x[q]) !== String(e[q] ?? ''));
+      const ch = IMPORT_COLS[kind].filter((q) => x[q] !== undefined && String(x[q]) !== String(e[q] ?? ''));
       if (!ch.length) { same++; continue; }
       updated++;
-      stmts.push(db.prepare(`UPDATE skus SET ${ch.map((q) => `${q} = ?`).join(', ')} WHERE id = ?`).bind(...ch.map((q) => x[q]), e.id));
+      stmts.push(db.prepare(`UPDATE ${kind} SET ${ch.map((q) => `${q} = ?`).join(', ')} WHERE id = ?`).bind(...ch.map((q) => x[q]), e.id));
       stmts.push(db.prepare('INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, old_json, new_json, reason) VALUES (?,?,?,?,?,?,?,?)')
-        .bind(u.id, `${u.name} (${u.role})`, 'skus', String(e.id), 'UPDATE', JSON.stringify(Object.fromEntries(ch.map((q) => [q, e[q]]))), JSON.stringify(Object.fromEntries(ch.map((q) => [q, x[q]]))), b.reason || 'นำเข้าทะเบียนสินค้า'));
+        .bind(u.id, `${u.name} (${u.role})`, kind, String(e.id), 'UPDATE', JSON.stringify(Object.fromEntries(ch.map((q) => [q, e[q]]))), JSON.stringify(Object.fromEntries(ch.map((q) => [q, x[q]]))), b.reason || `นำเข้า${label}`));
     }
   }
   stmts.push(db.prepare('INSERT INTO audit_log (user_id, user_name, entity, entity_id, action, new_json, reason) VALUES (?,?,?,?,?,?,?)')
-    .bind(u.id, `${u.name} (${u.role})`, 'skus', 'import', 'IMPORT', JSON.stringify({ rows: clean.length, added, updated, same }), b.reason || 'นำเข้าทะเบียนสินค้า'));
+    .bind(u.id, `${u.name} (${u.role})`, kind, 'import', 'IMPORT', JSON.stringify({ rows: clean.length, added, updated, same }), b.reason || `นำเข้า${label}`));
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   return c.json({ rows: clean.length, added, updated, same });
 });

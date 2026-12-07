@@ -178,5 +178,15 @@ r = await call('ra', '/fg/skus');
 t('picker list has the imported item with English name', r.j.some((x) => x.code === code1 && x.name_en === 'UmiUmi Mini Cream Cake 40 g'), r.j.length);
 r = await call('ra', '/fg/jobs', { product_name: 'ยูมิยูมิ มินิครีมเค้ก 40 กรัม', product_code: code1, lot_no: 'SK' + sfx });
 t('job shows English name from the item master', r.j.job.name_en === 'UmiUmi Mini Cream Cake 40 g' && r.j.job.in_master === 1, r.j.job);
+// customer master import (Code · New Name)
+const cc = 'CTT' + sfx + '-001';
+t('QC cannot import customers', (await call('ra', '/master/customers/import', { rows: [{ code: cc, name: 'x' }] })).s === 403);
+r = await call('hot', '/master/customers/import', { rows: [{ code: cc, name: 'บริษัท ทดสอบ จำกัด' }, { code: cc + 'B', name: 'นาย ทดสอบ ระบบ' }] });
+t('customer import adds 2', r.s === 200 && r.j.added === 2, r.j);
+r = await call('hot', '/master/customers/import', { rows: [{ code: cc, name: 'บริษัท ทดสอบ จำกัด (มหาชน)' }, { code: cc + 'B', name: 'นาย ทดสอบ ระบบ' }] });
+t('customer re-import updates 1, same 1', r.j.updated === 1 && r.j.same === 1, r.j);
+r = await call('hot', '/master/customers');
+t('customer in master with default min remaining 50%', r.j.some((x) => x.code === cc && x.name === 'บริษัท ทดสอบ จำกัด (มหาชน)' && x.min_remaining_pct === 50));
+t('unknown master import kind 404', (await call('hot', '/master/suppliers/import', { rows: [{ code: 'A', name: 'b' }] })).s === 404);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);
