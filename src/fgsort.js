@@ -34,6 +34,20 @@ export const FG_V8 = [
 export const FG_V9 = ['ALTER TABLE fg_sort_jobs ADD COLUMN mfd TEXT', 'ALTER TABLE fg_sort_jobs ADD COLUMN bbd TEXT',
   // item master: English name next to the Thai name (company item code list, e.g. 1IUMB06001)
   'ALTER TABLE skus ADD COLUMN name_en TEXT'];
+// v10: QC's own name on post-sort checks (the room tablet is shared, so the login is the recorder, not always the QC)
+export const FG_V10 = ['ALTER TABLE fg_job_checks ADD COLUMN checker_name TEXT'];
+const fpList = (x) => [...new Set((Array.isArray(x) ? x : []).map(Number))];
+/** Validate one post-sort stack check { stack_no, critical, major, minor, fail_points }; returns the row or calls fail. */
+function stackCheck(x, strict, fail) {
+  const stack = Number(x.stack_no); if (!(Number.isInteger(stack) && stack >= 1 && stack <= R.STACKS_PER_PALLET)) fail(400, `หมายเลขตั้งต้องเป็น 1–${R.STACKS_PER_PALLET} (1 พาเลท = 5 ตั้ง)`);
+  const cnt = { critical: Number(x.critical ?? 0), major: Number(x.major ?? 0), minor: Number(x.minor ?? 0) };
+  if (Object.values(cnt).some((v) => !Number.isInteger(v) || v < 0)) fail(400, `ตั้งที่ ${stack}: จำนวน C / Ma / Mi ต้องเป็นจำนวนเต็ม 0 ขึ้นไป`);
+  const fp = fpList(x.fail_points);
+  if (fp.some((n) => !R.CHECKPOINTS.some((c) => c.no === n))) fail(400, 'จุดตรวจที่ไม่ผ่านต้องเป็น 1–7');
+  if (cnt.critical + cnt.major + cnt.minor > 0 && !fp.length) fail(400, `ตั้งที่ ${stack}: พบตำหนิในตะกร้า ระบุจุดตรวจที่พบด้วย (ใบ FO-VPR-WH-02 ข้อ 2.2)`);
+  return { stack, ...cnt, fp, result: R.postSortCheckPass(cnt, strict) ? 'pass' : 'fail' };
+}
+const nameKey = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v)) ? String(v) : null);
 /** Validated { mfd, bbd } from a body; empty fields stay null. */
 export function datesOf(b, fail) {
@@ -304,16 +318,32 @@ export function registerFgSort(app, h) {
     const names = R.crewNames(crew);
     if (!names.length) fail(400, 'กรอกชื่อพนักงานคัดอย่างน้อย 1 จุดตรวจ (ใบ FO-VPR-WH-02 ข้อ 2.1)');
     if (packsIn < 1) fail(400, 'ยังไม่มีจำนวนที่คัด');
+    // QC samples stacks 1 / 3 / 5 (strict: 1–5) of the pallet before the round is finished, unless the pallet is not finished yet
+    const strict = !!v.job.strict_mode; const reqStacks = strict ? [1, 2, 3, 4, 5] : [1, 3, 5];
+    const qc = b.qc && typeof b.qc === 'object' ? b.qc : {};
+    const partial = !!qc.partial; let qcChecks = []; const qcName = String(qc.name || '').trim().slice(0, 40);
+    if (!partial) {
+      if (!qcName) fail(400, `กรอกชื่อพนักงานควบคุมคุณภาพที่สุ่มตรวจตั้ง ${reqStacks.join(', ')} ก่อนจบรอบ`);
+      const sortedBy = new Set(v.rows.filter((r) => r.pallet_tag === round.pallet_tag).flatMap((r) => R.crewNames(JSON.parse(r.crew || 'null'))).concat(names).map(nameKey));
+      if (sortedBy.has(nameKey(qcName))) fail(400, `ผู้สุ่มตรวจ (${qcName}) เป็นพนักงานคัดพาเลทนี้ ต้องเป็น QC ที่ไม่ได้คัด (WI-VPR-WH-02)`);
+      qcChecks = (Array.isArray(qc.stacks) ? qc.stacks : []).map((x) => stackCheck(x, strict, fail));
+      const got = qcChecks.map((x) => x.stack).sort();
+      if (got.length !== reqStacks.length || reqStacks.some((n, i) => got[i] !== n)) fail(400, `บันทึกผลสุ่มตั้งที่ ${reqStacks.join(', ')} ให้ครบ ตั้งละ 1 ครั้ง${strict ? ' (คัดเข้มงวด)' : ''}`);
+    }
     const u = c.get('user');
     const stmts = [db.prepare(`INSERT INTO fg_job_rows (job_id, room_id, pallet_tag, packs_in, packs_pass, packs_reject, reject_codes, crew, staff_count, sorted_by, started, finished, work_date, note)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(v.job.id, room.id, round.pallet_tag, packsIn, pass, reject, JSON.stringify(codes), JSON.stringify(crew), names.length, u.id,
       hhmm(b.started) || bkkHHMM(round.started_at), hhmm(b.finished), R.workDate(), b.note || null),
     db.prepare(`UPDATE fg_room_rounds SET status = 'closed', ended_by = ?, ended_at = datetime('now'), note = ?,
       row_id = (SELECT MAX(id) FROM fg_job_rows WHERE job_id = ? AND pallet_tag = ?) WHERE id = ? AND status = 'open'`).bind(u.id, b.note || null, v.job.id, round.pallet_tag, round.id),
-    audit(c, v.job.id, 'บันทึกการคัด', { room: room.code, pallet: round.pallet_tag, packs_in: packsIn, pass, reject, codes, crew })];
+    audit(c, v.job.id, 'บันทึกการคัด', { room: room.code, pallet: round.pallet_tag, packs_in: packsIn, pass, reject, codes, crew, qc: partial ? 'พาเลทยังคัดไม่จบ สุ่มเมื่อคัดครบ' : qcName })];
+    for (const x of qcChecks) stmts.push(db.prepare(`INSERT INTO fg_job_checks (job_id, pallet_tag, stack_no, critical_count, major_count, minor_count, result, fail_points, checked_by, checker_name) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .bind(v.job.id, round.pallet_tag, x.stack, x.critical, x.major, x.minor, x.result, x.fp.length ? JSON.stringify(x.fp) : null, u.id, qcName),
+      audit(c, v.job.id, 'สุ่มตรวจหลังคัด', { pallet: round.pallet_tag, stack_no: x.stack, critical: x.critical, major: x.major, minor: x.minor, result: x.result, fail_points: x.fp, qc: qcName }));
     const crit = codes.filter((x) => ['CRIT', 'STAR'].includes(R.DEFECT[x.code].sev));
-    if (crit.length) {
-      const hp = holdPatch(`พบ ${crit.map((x) => `${x.code} (${R.DEFECT[x.code].name}) ${x.qty} ซอง`).join(', ')} ระหว่างคัด พาเลท ${round.pallet_tag} ห้อง ${room.code} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
+    const critStacks = qcChecks.filter((x) => x.critical > 0);
+    if (crit.length || critStacks.length) {
+      const hp = holdPatch(`พบ ${[...crit.map((x) => `${x.code} (${R.DEFECT[x.code].name}) ${x.qty} ซอง ระหว่างคัด`), ...critStacks.map((x) => `Critical ${x.critical} ชิ้นในตะกร้าสุ่มตั้งที่ ${x.stack}`)].join(', ')} พาเลท ${round.pallet_tag} ห้อง ${room.code} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
       stmts.push(patch(db, v.job.id, hp), audit(c, v.job.id, 'Hold ทั้ง Lot', hp, hp.hold_reason));
     }
     await commit(c, v.job, stmts);
@@ -341,7 +371,11 @@ export function registerFgSort(app, h) {
     if (v.job.status !== 'open') fail(400, `งานคัดอยู่ในสถานะ ${v.job.status}`);
     const tag = tagKey(b.pallet_tag); const u = c.get('user');
     if (!v.rows.some((r) => r.pallet_tag === tag)) fail(400, `พาเลท ${tag || '-'} ยังไม่ได้คัดในงานนี้`);
-    const err = R.postSortCheckError(u.id, v.rows.map((r) => ({ ...r, pallet_id: r.pallet_tag })), tag); if (err) fail(err.status, err.message);
+    const checker = String(b.checker_name || '').trim().slice(0, 40);
+    if (checker) { // shared room tablet: the QC types their name, which must not be one of the pallet's sorters
+      const sorters = new Set(v.rows.filter((r) => r.pallet_tag === tag).flatMap((r) => R.crewNames(JSON.parse(r.crew || 'null'))).map(nameKey));
+      if (sorters.has(nameKey(checker))) fail(403, `ผู้สุ่มตรวจ (${checker}) เป็นพนักงานคัดพาเลทนี้ ต้องเป็น QC ที่ไม่ได้คัด (WI-VPR-WH-02)`);
+    } else { const err = R.postSortCheckError(u.id, v.rows.map((r) => ({ ...r, pallet_id: r.pallet_tag })), tag); if (err) fail(err.status, err.message); }
     const stack = intOr(b.stack_no); if (!(stack >= 1 && stack <= R.STACKS_PER_PALLET)) fail(400, `หมายเลขตั้งต้องเป็น 1–${R.STACKS_PER_PALLET} (1 พาเลท = 5 ตั้ง)`);
     const cnt = { critical: intOr(b.critical), major: intOr(b.major), minor: intOr(b.minor) };
     if (Object.values(cnt).some((x) => !Number.isInteger(x) || x < 0)) fail(400, 'จำนวน C / Ma / Mi ต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
@@ -349,8 +383,8 @@ export function registerFgSort(app, h) {
     const fp = [...new Set((Array.isArray(b.fail_points) ? b.fail_points : []).map(Number))];
     if (fp.some((n) => !R.CHECKPOINTS.some((c) => c.no === n))) fail(400, 'จุดตรวจที่ไม่ผ่านต้องเป็น 1–7');
     if (cnt.critical + cnt.major + cnt.minor > 0 && !fp.length) fail(400, 'พบตำหนิในตะกร้า ระบุจุดตรวจที่พบด้วย (ใบ FO-VPR-WH-02 ข้อ 2.2)');
-    const stmts = [db.prepare(`INSERT INTO fg_job_checks (job_id, pallet_tag, stack_no, critical_count, major_count, minor_count, result, fail_points, checked_by) VALUES (?,?,?,?,?,?,?,?,?)`)
-      .bind(v.job.id, tag, stack, cnt.critical, cnt.major, cnt.minor, result, fp.length ? JSON.stringify(fp) : null, u.id), audit(c, v.job.id, 'สุ่มตรวจหลังคัด', { pallet: tag, stack_no: stack, ...cnt, result, fail_points: fp })];
+    const stmts = [db.prepare(`INSERT INTO fg_job_checks (job_id, pallet_tag, stack_no, critical_count, major_count, minor_count, result, fail_points, checked_by, checker_name) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .bind(v.job.id, tag, stack, cnt.critical, cnt.major, cnt.minor, result, fp.length ? JSON.stringify(fp) : null, u.id, checker || null), audit(c, v.job.id, 'สุ่มตรวจหลังคัด', { pallet: tag, stack_no: stack, ...cnt, result, fail_points: fp, qc: checker || null })];
     if (cnt.critical > 0) {
       const hp = holdPatch(`พบ Critical ${cnt.critical} ชิ้นในตะกร้าสุ่มหลังคัด พาเลท ${tag} ตั้งที่ ${stack} → หยุดคัด Hold ทั้ง Lot แจ้ง Head of Technical ภายใน 1 ชม. (WI-VPR-WH-02 3.2)`);
       stmts.push(patch(db, v.job.id, hp), audit(c, v.job.id, 'Hold ทั้ง Lot', hp, hp.hold_reason));

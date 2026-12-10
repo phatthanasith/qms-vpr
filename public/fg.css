@@ -164,3 +164,6 @@ a.fg-room:hover { border-color: #B42B32; }
 .fg-sugg button { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #eee; padding: 10px 12px; font: inherit; color: inherit; cursor: pointer; }
 .fg-sugg button:hover { background: #fdf0f1; }
 .fg-sugg button b { font-weight: 600; } .fg-sugg button .mono { color: #922729; font-size: .9em; } .fg-sugg button small { color: #666; width: 100%; }
+.fg-qc .fg-cp .fg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.fg-qc .fg-step button { width: 36px; } .fg-qc .fg-step input { min-width: 0; }
+.fg-pts[hidden], #fgqcbox[hidden] { display: none; }

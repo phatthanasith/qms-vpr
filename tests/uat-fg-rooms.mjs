@@ -6,6 +6,7 @@ const CREW = { points: { 1: 'ปุ้ย', 2: 'แบ๋ว', 3: 'แบ๋ว'
 async function call(who, path, body, method) {
   // every finished round carries the room crew and every failed basket names its checkpoint, unless a test says otherwise
   if (body && /\/finish$/.test(path) && !('crew' in body)) body = { ...body, crew: CREW };
+  if (body && /\/finish$/.test(path) && !('qc' in body)) body = { ...body, qc: { partial: true } };
   if (body && /\/checks$/.test(path) && !('fail_points' in body) && (body.critical || body.major || body.minor)) body = { ...body, fail_points: [6] };
   if (body && body.crew === null) { body = { ...body }; delete body.crew; }
   if (body && /\/start$/.test(path) && !('mfd' in body)) body = { ...body, mfd: '2026-11-15', bbd: '2027-03-14' };
@@ -205,5 +206,27 @@ r = await call('hot', '/master/shelf-life/confirm', { code: slc, days: 366 });
 t('HoT confirms shelf life into the item master', r.s === 200, r.j);
 r = await call('hot', '/master/skus');
 t('item master shelf_life_days updated', r.j.find((x) => x.code === slc).shelf_life_days === 366);
+// QC samples stacks 1/3/5 inside the finish-round form (Neng 2026-12-07)
+await call('hot', '/fg/rooms', { code: 'V10' });
+const v10 = (await call('ra', '/fg/rooms')).j.rooms.find((x) => x.code === 'V10').id;
+await call('ra', `/fg/rooms/${v10}/cancel`, { reason: 'reset' });
+r = await call('ra', `/fg/rooms/${v10}/start`, { product_name: 'QC STACK', product_code: 'QCS' + sfx, lot_no: 'QS' + sfx, pallet_tag: 'Q1', cleared: true });
+t('round for QC stack test started', r.s === 200, r.j);
+const jq = r.j.job_id;
+const ST = (o = {}) => [1, 3, 5].map((n) => ({ stack_no: n, critical: 0, major: 0, minor: 0, ...(o[n] || {}) }));
+t('finish needs QC name', /ชื่อพนักงานควบคุมคุณภาพ/.test((await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 100, qc: { stacks: ST() } })).j.error || ''));
+t('QC must not be a sorter of the pallet', /เป็นพนักงานคัด/.test((await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 100, qc: { name: 'แบ๋ว', stacks: ST() } })).j.error || ''));
+t('all stacks 1/3/5 required', /ให้ครบ/.test((await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 100, qc: { name: 'QC นิด', stacks: ST().slice(0, 2) } })).j.error || ''));
+t('stack with defects must name checkpoints', /ระบุจุดตรวจ/.test((await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 100, qc: { name: 'QC นิด', stacks: ST({ 3: { minor: 1 } }) } })).j.error || ''));
+r = await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 100, qc: { name: 'QC นิด', stacks: ST({ 3: { minor: 1, fail_points: [4] }, 5: { major: 1, fail_points: [2] } }) } });
+t('finish with QC stacks saves 3 checks with QC name', r.s === 200 && r.j.checks.filter((x) => x.pallet_tag === 'Q1').length === 3 && r.j.checks.every((x) => x.pallet_tag !== 'Q1' || x.checker_name === 'QC นิด'), r.j.checks);
+const q1 = r.j.postSort.find((x) => x.pallet_id === 'Q1');
+t('stack 5 Ma fails → re-sample todo; 1 and 3 pass', q1 && q1.stacks.find((x) => x.stack === 5).todo && !q1.stacks.find((x) => x.stack === 1).todo && !q1.stacks.find((x) => x.stack === 3).todo, q1);
+t('re-sample by a sorter name refused', (await call('ra', `/fg/jobs/${jq}/checks`, { pallet_tag: 'Q1', stack_no: 5, checker_name: 'หนุ่ย' })).s === 403);
+r = await call('ra', `/fg/jobs/${jq}/checks`, { pallet_tag: 'Q1', stack_no: 5, checker_name: 'QC นิด' });
+t('re-sample by QC name on the same tablet passes', r.s === 200 && r.j.postSort.find((x) => x.pallet_id === 'Q1').done, r.j.postSort);
+r = await call('ra', `/fg/rooms/${v10}/start`, { job_id: jq, pallet_tag: 'Q2', cleared: true });
+r = await call('ra', `/fg/rooms/${v10}/finish`, { packs_total: 50, qc: { name: 'QC นิด', stacks: ST({ 1: { critical: 1, fail_points: [1] } }) } });
+t('Critical in a QC stack holds the Lot', r.s === 200 && r.j.job.status === 'hold', r.j.job);
 console.log(`\n${pass} passed, ${failn} failed`);
 process.exit(failn ? 1 : 0);
