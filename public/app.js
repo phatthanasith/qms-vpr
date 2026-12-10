@@ -770,7 +770,8 @@ async function loginScreen() {
   if (st.needsSetup) {
     app.innerHTML = `<div class="login card"><h1>ตั้งค่าระบบครั้งแรก</h1><p class="muted">สร้างบัญชีผู้ดูแลระบบคนแรก (ตำแหน่ง Head of Technical) จากนั้นเพิ่มผู้ใช้อื่นในเมนู "ผู้ใช้ & ค่าตั้ง"</p>
       <form class="f" id="stf" style="grid-template-columns:1fr"><label>ชื่อผู้ใช้<input name="username" required></label><label>ชื่อ-สกุล<input name="name" required></label>
-      <label>รหัสผ่าน (≥ 8 ตัว)<input type="password" name="password" required minlength="8"></label><button>สร้างบัญชี</button></form></div>`;
+      <label>รหัสผ่าน (≥ 8 ตัว)<input type="password" name="password" required minlength="8"></label><button>สร้างบัญชี</button></form>${modeLink(st.demo)}</div>`;
+    bindModeLink();
     $('#stf').onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target);
       try { await api('/setup', { body: d }); await api('/login', { body: d }); start(); } catch (err) { toast(err.message, true); } };
     return;
@@ -778,7 +779,8 @@ async function loginScreen() {
   app.innerHTML = `<div class="login card"><h1>QMS-VPR</h1><p class="muted">ระบบการจัดการความปลอดภัยอาหารและคุณภาพ<br>บริษัท แวลู่พลัส รีเทล จำกัด</p>
     <form class="f" id="lf" style="grid-template-columns:1fr"><label>ชื่อผู้ใช้<input name="username" required autocomplete="username"></label>
     <label>รหัสผ่าน<input type="password" name="password" required autocomplete="current-password"></label><button>เข้าสู่ระบบ</button>
-    <p class="muted" style="font-size:13px">ยังไม่มีบัญชีหรือลืมรหัสผ่าน: ติดต่อ Head of Technical เพื่อสร้างบัญชี กำหนดแผนก ตำแหน่ง หรือรีเซ็ตรหัสผ่าน</p></form></div>`;
+    <p class="muted" style="font-size:13px">ยังไม่มีบัญชีหรือลืมรหัสผ่าน: ติดต่อ Head of Technical เพื่อสร้างบัญชี กำหนดแผนก ตำแหน่ง หรือรีเซ็ตรหัสผ่าน</p></form>${modeLink(st.demo)}</div>`;
+  bindModeLink();
   $('#lf').onsubmit = async (e) => { e.preventDefault(); try { await api('/login', { body: formData(e.target) }); start(); } catch (err) { toast(err.message, true); } };
 }
 async function route() {
@@ -798,3 +800,23 @@ const render = route;
 async function start() { try { ME = await api('/me'); } catch { ME = null; } route(); }
 window.addEventListener('hashchange', route);
 // start() is called at the end of app2.js once Phase 2 pages are registered
+
+// training mode (same Worker, database DB_TRAIN): a yellow strip on every page so nobody mistakes it for real records
+fetch('/api/setup-status').then((r) => r.json()).then((j) => {
+  if (!j.demo || document.getElementById('demoBar')) return;
+  const bar = document.createElement('div'); bar.id = 'demoBar';
+  bar.innerHTML = 'โหมดฝึก (DEMO) · ข้อมูลในนี้ไม่ใช่บันทึกจริง · <a href="#" id="demoExit" style="color:#3d2e00;text-decoration:underline">ออกจากโหมดฝึก</a>';
+  bar.style.cssText = 'background:#ffd43b;color:#3d2e00;text-align:center;font-weight:700;padding:4px 8px;font-size:14px;position:relative;z-index:1000';
+  document.body.prepend(bar); document.title = '[DEMO] ' + document.title;
+  bar.querySelector('#demoExit').onclick = (e) => { e.preventDefault(); setMode(false); };
+}).catch(() => {});
+function modeLink(demo) {
+  return demo ? '<p style="margin-top:10px;text-align:center"><a href="#" id="modeSw" data-train="0">← กลับไปใช้ระบบจริง</a></p>'
+    : '<p style="margin-top:10px;text-align:center;font-size:14px"><a href="#" id="modeSw" data-train="1">เข้าโหมดฝึก (DEMO) · ข้อมูลแยกจากระบบจริง</a></p>';
+}
+function bindModeLink() { const a = document.getElementById('modeSw'); if (a) a.onclick = (e) => { e.preventDefault(); setMode(a.dataset.train === '1'); }; }
+async function setMode(train) {
+  const r = await fetch('/api/mode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ train }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) return toast(j.error || 'เปลี่ยนโหมดไม่สำเร็จ', true);
+  location.href = location.pathname.startsWith('/fg') ? '/fg/' : '/';
+}
