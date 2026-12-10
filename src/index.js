@@ -218,7 +218,7 @@ app.use('/api/*', async (c, next) => {
 // ---------- auth ----------
 app.get('/api/setup-status', async (c) => {
   const r = await one(c.env.DB, 'SELECT COUNT(*) n FROM users');
-  return c.json({ needsSetup: r.n === 0 });
+  return c.json({ needsSetup: r.n === 0, demo: c.env.DEMO === '1' });
 });
 app.post('/api/setup', async (c) => {
   const r = await one(c.env.DB, 'SELECT COUNT(*) n FROM users');
@@ -309,7 +309,7 @@ app.post('/api/admin/reset-test-data', async (c) => {
 app.get('/api/me', (c) => {
   const u = c.get('user');
   const perms = Object.keys(CAN).filter((k) => CAN[k].includes(u.role));
-  return c.json({ id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], dept: u.dept, deptName: DEPTS[u.dept] || '', perms, roles: ROLES, depts: DEPTS });
+  return c.json({ demo: c.env.DEMO === '1', id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], dept: u.dept, deptName: DEPTS[u.dept] || '', perms, roles: ROLES, depts: DEPTS });
 });
 
 // ---------- users ----------

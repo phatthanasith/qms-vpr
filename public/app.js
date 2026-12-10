@@ -798,3 +798,12 @@ const render = route;
 async function start() { try { ME = await api('/me'); } catch { ME = null; } route(); }
 window.addEventListener('hashchange', route);
 // start() is called at the end of app2.js once Phase 2 pages are registered
+
+// training / demo copy of the app (Worker qms-vpr-demo, own database): a yellow strip on every page so nobody mistakes it for real records
+fetch('/api/setup-status').then((r) => r.json()).then((j) => {
+  if (!j.demo || document.getElementById('demoBar')) return;
+  const bar = document.createElement('div'); bar.id = 'demoBar';
+  bar.textContent = 'แอปทดลอง (DEMO) · ใช้ฝึกเท่านั้น ข้อมูลในนี้ไม่ใช่บันทึกจริง';
+  bar.style.cssText = 'background:#ffd43b;color:#3d2e00;text-align:center;font-weight:700;padding:4px 8px;font-size:14px;position:relative;z-index:1000';
+  document.body.prepend(bar); document.title = '[DEMO] ' + document.title;
+}).catch(() => {});
