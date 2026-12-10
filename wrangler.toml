@@ -17,20 +17,8 @@ database_name = "qms-vpr-db"
 [observability]
 enabled = true
 
-# Training / demo copy: same code, its own database, yellow DEMO strip on every page.
-# Cloudflare: a second Worker "qms-vpr-demo" connected to this repo with deploy command `npx wrangler deploy --env demo`.
-[env.demo]
-workers_dev = true
-
-[env.demo.vars]
-DEMO = "1"
-
-[env.demo.assets]
-directory = "./public"
-binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
-
-[[env.demo.d1_databases]]
-binding = "DB"
-database_name = "qms-vpr-demo-db"
+# Training mode: same Worker, a second database. "เข้าโหมดฝึก" on the login screen sets cookie mode=train,
+# and every request of that browser then uses DB_TRAIN instead of DB (see the fetch wrapper at the end of src/index.js).
+[[d1_databases]]
+binding = "DB_TRAIN"
+database_name = "qms-vpr-train-db"

@@ -192,7 +192,7 @@ const MIGRATIONS = [
     for (const sql of FG_V10) { try { await db.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; } }
   } },
 ];
-let schemaReady = false;
+const schemaReady = new Set(); // per database: main / train
 async function migrate(db) {
   await db.prepare('CREATE TABLE IF NOT EXISTS app_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)').run();
   const done = new Set((await db.prepare('SELECT version FROM app_migrations').all()).results.map((r) => r.version));
@@ -211,7 +211,8 @@ async function migrate(db) {
   }
 }
 app.use('/api/*', async (c, next) => {
-  if (!schemaReady) { await migrate(c.env.DB); schemaReady = true; }
+  const k = c.env.DEMO === '1' ? 'train' : 'main';
+  if (!schemaReady.has(k)) { await migrate(c.env.DB); schemaReady.add(k); }
   return next();
 });
 
@@ -1003,4 +1004,20 @@ registerFgSort(app, { CAN, all, one, fail, nowIso, need, esign, intOr, reqStr })
 
 app.all('/api/*', (c) => c.json({ error: 'ไม่พบ API' }, 404));
 
-export default app;
+// Training mode (Neng 2026-12-10: no second Worker). Cookie mode=train → this request runs on DB_TRAIN with DEMO=1,
+// so training records never touch the real database. POST /api/mode { train } switches and signs the browser out.
+const MODE_COOKIE = (on) => `mode=${on ? 'train' : 'main'}; Path=/; Max-Age=${on ? 30 * 86400 : 0}; HttpOnly; Secure; SameSite=Strict`;
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (url.pathname === '/api/mode' && req.method === 'POST') {
+      let on = false; try { on = !!(await req.json()).train; } catch { /* default main */ }
+      if (on && !env.DB_TRAIN) return Response.json({ error: 'ยังไม่มีฐานข้อมูลโหมดฝึก' }, { status: 400 });
+      const h = new Headers({ 'content-type': 'application/json' });
+      h.append('set-cookie', MODE_COOKIE(on)); h.append('set-cookie', 'sid=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict');
+      return new Response(JSON.stringify({ ok: true, train: on }), { headers: h });
+    }
+    const train = env.DB_TRAIN && /(?:^|;\s*)mode=train(?:;|$)/.test(req.headers.get('cookie') || '');
+    return app.fetch(req, train ? { ...env, DB: env.DB_TRAIN, DEMO: '1' } : env, ctx);
+  },
+};
