@@ -711,9 +711,33 @@ PAGES['#/users'] = async () => {
       <label>รหัสผ่านเริ่มต้น (≥ 8 ตัว)<input name="password" type="password" required minlength="8"></label><div><button>เพิ่ม</button></div></form></div>` : ''}
     ${tbl([['ชื่อผู้ใช้', (r) => esc(r.username)], ['ชื่อ', (r) => esc(r.name)], ['แผนก', (r) => esc(ME.depts[r.dept] || '-')], ['ตำแหน่ง', (r) => esc(ME.roles[r.role])], ['สถานะ', (r) => (r.active ? '<span class="badge b-green">ใช้งาน</span>' : '<span class="badge b-red">ระงับ</span>')],
       ['', (r) => (can('admin') && r.id !== ME.id ? `<button class="sm sec" data-ue="${r.id}">แผนก/ตำแหน่ง</button> ${r.id === users[0]?.id ? '<span class="muted">เจ้าของระบบ</span>' : `<button class="sm sec" data-ua="${r.id}" data-on="${r.active}">${r.active ? 'ระงับ' : 'เปิดใช้'}</button>`} <button class="sm sec" data-ur="${r.id}">รีเซ็ตรหัส</button>` : (r.id === ME.id ? '<span class="muted">ลดสิทธิ์/ระงับตัวเองไม่ได้</span>' : ''))]], users)}
+    ${(users[0]?.id === ME.id || ['TOP', 'HOT'].includes(ME.role)) && can('admin') ? `<details class="card" id="rstBox" style="border-color:#b42b32"><summary><b style="color:#b42b32">ล้างข้อมูลทดสอบ</b> (ช่วงทดลองใช้แอป · ลบแล้วกู้คืนไม่ได้)</summary><div id="rstOut" class="muted">กำลังโหลด…</div></details>` : ''}
     <h2>ค่าตั้งเกณฑ์</h2>${tbl([['ค่า', (r) => `<b>${esc(r.key)}</b><br><span class="muted">${esc(r.note || '')}</span>`], ['ค่าปัจจุบัน', (r) => esc(r.value)], ['', (r) => (can('admin') ? `<button class="sm sec" data-set="${esc(r.key)}">แก้ไข</button>` : '')]], settings)}`;
 };
 PAGES['#/users'].bind = (root) => {
+  const rb = $('#rstBox', root);
+  if (rb) rb.addEventListener('toggle', async () => {
+    if (!rb.open || rb.dataset.done) return; rb.dataset.done = 1;
+    const out = $('#rstOut', root); const num = (v) => Number(v || 0).toLocaleString('en-US');
+    try {
+      const r = await api('/admin/test-data'); const total = Object.values(r.counts).reduce((a, n) => a + (n || 0), 0);
+      const nz = Object.entries(r.counts).filter(([, n]) => n);
+      out.className = '';
+      out.innerHTML = `<p>ลบบันทึกทั้งหมดที่เกิดจากการทดสอบ: ตรวจรับ/คัด FG ทั้งหมด, ห้องคัด (รอบ งานคัด), Hold/NCR, ข้อร้องเรียน, CAPA, Internal audit, สอบกลับ, อุณหภูมิ/ความชื้น, Checklist, ประวัติอบรม/ตรวจสุขภาพ, ประเมินผู้ขาย/SCAR, DAR, รูปถ่าย และเลขรันเอกสาร (เริ่ม 0001 ใหม่)</p>
+        <p><b>คงไว้:</b> ผู้ใช้และรหัสผ่าน, ค่าตั้งเกณฑ์, ทะเบียนเอกสาร (Master List), แผน HACCP/ภัยคุกคาม, แบบฟอร์ม Checklist, หลักสูตรอบรม, Gap checklist, ห้องคัด V1–V8, ทะเบียนสินค้า/ลูกค้า/ผู้ผลิต</p>
+        <p class="muted">จะลบ ${num(total)} รายการ: ${nz.map(([t, n]) => `${esc(t)} ${n}`).join(' · ') || 'ไม่มีข้อมูล'}</p>
+        <form class="f" id="rstf">
+          <label class="wide" style="display:flex;flex-direction:row;gap:8px;align-items:center"><input type="checkbox" name="demo_master" checked style="width:auto"><span> ลบข้อมูลหลักตัวอย่างที่รหัสขึ้นต้น DEMO ด้วย (สินค้า ${r.demo.skus} · ลูกค้า ${r.demo.customers} · ผู้ผลิต ${r.demo.suppliers})</span></label>
+          <label class="wide" style="display:flex;flex-direction:row;gap:8px;align-items:center"><input type="checkbox" name="audit_log" style="width:auto"><span> ล้าง Audit trail ด้วย (${num(r.demo.audit_log)} รายการ) · ถ้าไม่ติ๊ก ประวัติเดิมยังอยู่ และมีบันทึกว่ามีการล้างข้อมูล</span></label>
+          <label>พิมพ์ "${esc(r.phrase)}" เพื่อยืนยัน<input name="confirm" required autocomplete="off"></label>
+          <label>รหัสผ่านของคุณ<input name="password" type="password" required autocomplete="current-password"></label>
+          <div><button style="background:#b42b32">ล้างข้อมูลทดสอบ</button></div></form>`;
+      $('#rstf', out).onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+        const body = { confirm: f.confirm.value, password: f.password.value, demo_master: f.demo_master.checked, audit_log: f.audit_log.checked };
+        try { const x = await api('/admin/reset-test-data', { body }); toast(`ล้างข้อมูลทดสอบแล้ว ${num(Object.values(x.deleted).reduce((a, n) => a + n, 0))} รายการ`); route(); }
+        catch (err) { toast(err.message, true); } };
+    } catch (e) { out.textContent = e.message; }
+  });
   $('#pwf', root).onsubmit = (e) => { e.preventDefault(); act(() => api(`/users/${ME.id}`, { method: 'PUT', body: formData(e.target) }), 'เปลี่ยนรหัสผ่านแล้ว'); };
   const uf = $('#uf', root); if (uf) uf.onsubmit = (e) => { e.preventDefault(); act(() => api('/users', { body: formData(uf) }), 'เพิ่มผู้ใช้แล้ว'); };
   $$('[data-ua]', root).forEach((b) => (b.onclick = () => act(() => api(`/users/${b.dataset.ua}`, { method: 'PUT', body: { active: b.dataset.on === '1' ? 0 : 1 } }), 'บันทึกแล้ว')));

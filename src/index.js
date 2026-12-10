@@ -264,6 +264,48 @@ app.post('/api/logout', async (c) => {
   deleteCookie(c, 'sid', { path: '/' });
   return c.json({ ok: true });
 });
+// ---------- clear test data (demo period, Neng 2026-12-10) ----------
+// Records made while testing are deleted; users, settings, document master list, HACCP study, form templates, courses,
+// gap checklist, sorting rooms and the item / customer / supplier master stay. Only the system owner or Top / Head of Technical,
+// with password + typed confirmation. Recorded as one RESET row in the audit trail.
+// children before parents (D1 enforces foreign keys)
+export const RESET_TABLES = ['attachments', 'audit_items', 'audits', 'capas', 'complaints', 'dars', 'dispatches', 'doc_acks', 'doc_retrain', 'env_logs',
+  'fg_guard', 'fg_job_checks', 'fg_job_rows', 'fg_room_rounds', 'fg_sort_jobs', 'fg_sort_checks', 'fg_sort_rows', 'fg_pallets', 'fg_lots', 'fg_containers',
+  'form_records', 'health_checks', 'trace_tests', 'ncrs', 'pallet_inspections', 'sortings', 'pallets', 'lots', 'containers', 'scars', 'supplier_evaluations',
+  'supplier_scorecards', 'training_records', 'counters'];
+const RESET_PHRASE = 'ล้างข้อมูลทดสอบ';
+app.get('/api/admin/test-data', async (c) => {
+  need(c, 'admin');
+  const counts = {};
+  for (const t of RESET_TABLES) { try { counts[t] = (await one(c.env.DB, `SELECT COUNT(*) n FROM ${t}`)).n; } catch { counts[t] = null; } }
+  const demo = {};
+  for (const t of ['skus', 'customers', 'suppliers']) demo[t] = (await one(c.env.DB, `SELECT COUNT(*) n FROM ${t} WHERE code LIKE 'DEMO%'`)).n;
+  demo.audit_log = (await one(c.env.DB, 'SELECT COUNT(*) n FROM audit_log')).n;
+  return c.json({ counts, demo, phrase: RESET_PHRASE });
+});
+app.post('/api/admin/reset-test-data', async (c) => {
+  const u = c.get('user'); const db = c.env.DB;
+  const owner = await one(db, 'SELECT MIN(id) id FROM users');
+  if (!(owner?.id === u.id || ['TOP', 'HOT'].includes(u.role))) fail(403, 'เฉพาะเจ้าของระบบ ผู้บริหารสูงสุด หรือ Head of Technical');
+  const b = await c.req.json();
+  if (String(b.confirm || '').trim() !== RESET_PHRASE) fail(400, `พิมพ์ "${RESET_PHRASE}" เพื่อยืนยัน`);
+  if (!(await checkPassword(u, b.password))) fail(401, 'รหัสผ่านไม่ถูกต้อง');
+  const deleted = {}; const stmts = [];
+  for (const t of RESET_TABLES) {
+    try { deleted[t] = (await one(db, `SELECT COUNT(*) n FROM ${t}`)).n; stmts.push(db.prepare(`DELETE FROM ${t}`)); } catch { /* table not created on this database */ }
+  }
+  if (b.demo_master) {
+    stmts.push(db.prepare("UPDATE skus SET supplier_id = NULL WHERE supplier_id IN (SELECT id FROM suppliers WHERE code LIKE 'DEMO%')"),
+      db.prepare("DELETE FROM skus WHERE code LIKE 'DEMO%'"), db.prepare("DELETE FROM customers WHERE code LIKE 'DEMO%'"), db.prepare("DELETE FROM suppliers WHERE code LIKE 'DEMO%'"));
+  }
+  if (b.audit_log) stmts.push(db.prepare('DELETE FROM audit_log'));
+  // sqlite_sequence keeps ids growing; reset it for the cleared tables so new records start from 1
+  stmts.push(db.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${Object.keys(deleted).map(() => '?').join(',')})`).bind(...Object.keys(deleted)));
+  // one statement may fail where a column/table is missing (e.g. fg_rooms.crew on an old database): run each alone after the batch fails
+  try { await db.batch(stmts); } catch { for (const s of stmts) { try { await s.run(); } catch { /* skip */ } } }
+  await audit(c, 'system', 'reset', 'RESET', null, { deleted, demo_master: !!b.demo_master, audit_log: !!b.audit_log }, b.reason || 'ล้างข้อมูลทดสอบ (ช่วงทดลองใช้แอป)');
+  return c.json({ ok: true, deleted });
+});
 app.get('/api/me', (c) => {
   const u = c.get('user');
   const perms = Object.keys(CAN).filter((k) => CAN[k].includes(u.role));
